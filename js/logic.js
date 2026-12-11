@@ -311,16 +311,36 @@ export function habitCountInRange(habit, fromDay, toDay) {
 // Données : validation et (dé)sérialisation
 // ---------------------------------------------------------------------------
 
+export const STATE_VERSION = 2;
+
 export function emptyState() {
   return {
-    version: 1,
+    version: STATE_VERSION,
     tasks: [],
     events: [],
     applications: [],
     exams: [],
     habits: [],
-    settings: { darkMode: false, googleClientId: "" },
+    settings: {
+      darkMode: false,
+      googleClientId: "",
+      googleCalendarId: "",
+      googleTaskListId: "",
+    },
+    sync: {
+      lastSyncAt: null,
+      lastSyncError: "",
+      tombstones: [],
+    },
   };
+}
+
+// Vrai si aucune donnée utilisateur n'est enregistrée (premier lancement).
+export function isEmptyState(state) {
+  if (!state) return true;
+  return ["tasks", "events", "applications", "exams", "habits"].every(
+    (key) => !Array.isArray(state[key]) || state[key].length === 0
+  );
 }
 
 export function validateState(data) {
@@ -335,6 +355,15 @@ export function validateState(data) {
   }
   if (data.settings !== undefined && (typeof data.settings !== "object" || data.settings === null)) {
     errors.push("Le champ « settings » doit être un objet.");
+  }
+  if (data.sync !== undefined && (typeof data.sync !== "object" || data.sync === null)) {
+    errors.push("Le champ « sync » doit être un objet.");
+  }
+  if (data.sync && data.sync.tombstones !== undefined && !Array.isArray(data.sync.tombstones)) {
+    errors.push("Le champ « sync.tombstones » doit être une liste.");
+  }
+  if (data.version !== undefined && typeof data.version !== "number") {
+    errors.push("Le champ « version » doit être un nombre.");
   }
   for (const t of data.tasks || []) {
     if (!t || typeof t.title !== "string" || !t.title.trim()) {
@@ -370,15 +399,39 @@ export function validateState(data) {
   return errors;
 }
 
-// Fusionne des données importées avec l'état vide : champs manquants complétés.
+// Fusionne des données (import ou ancienne version) avec l'état vide :
+// champs manquants complétés, migration v1 vers v2 incluse.
+// Les tâches et événements reçoivent les champs de synchro manquants
+// (googleId, updatedAt...) sans écraser les valeurs existantes.
 export function normalizeState(data) {
   const base = emptyState();
-  const out = { ...base, ...data };
+  const src = data && typeof data === "object" ? data : {};
+  const out = { ...base, ...src, version: STATE_VERSION };
   for (const key of ["tasks", "events", "applications", "exams", "habits"]) {
-    out[key] = Array.isArray(data[key]) ? data[key] : [];
+    out[key] = Array.isArray(src[key]) ? src[key] : [];
   }
-  out.settings = { ...base.settings, ...(data.settings || {}) };
+  out.settings = { ...base.settings, ...(src.settings || {}) };
+  out.sync = { ...base.sync, ...(src.sync || {}) };
+  if (!Array.isArray(out.sync.tombstones)) out.sync.tombstones = [];
+  out.tasks = out.tasks.map((t) => ({
+    notes: "", list: "Perso", project: "", priority: null, due: null,
+    done: false, doneAt: null, recurring: null, subtasks: [],
+    googleId: null, googleListId: null, updatedAt: null,
+    ...t,
+  }));
+  out.events = out.events.map((ev) => ({
+    end: ev.start, startTime: "", endTime: "", allDay: false,
+    location: "", notes: "",
+    googleId: null, calendarId: null, googleReadOnly: false, updatedAt: null,
+    ...ev,
+  }));
   return out;
+}
+
+// Migration explicite depuis une ancienne version du format.
+// v1 -> v2 : réglages Google, métadonnées de synchro et tombstones ajoutés.
+export function migrateState(data) {
+  return normalizeState(data);
 }
 
 export function serializeState(state) {

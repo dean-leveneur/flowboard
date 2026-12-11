@@ -1,37 +1,81 @@
 // Flowboard - persistance (js/store.js)
 // Le stockage est injectable : en production c'est localStorage, dans les
 // tests on passe un objet mémoire { getItem, setItem, removeItem }.
+//
+// Durcissement v2 :
+// - Clé versionnée (flowboard.v2), migration automatique depuis flowboard.v1.
+// - Validation des données au chargement.
+// - Avant chaque écriture, la valeur précédente valide est copiée dans une
+//   sauvegarde (flowboard.backup).
+// - Si les données stockées sont corrompues, elles sont copiées dans
+//   flowboard.corrupt avant de repartir d'un état vide : rien n'est perdu
+//   en silence, la copie reste téléchargeable depuis les réglages.
+// - saveState renvoie false si l'écriture échoue, pour que l'interface
+//   puisse prévenir l'utilisateur au lieu de perdre des données.
 
 import { deserializeState, emptyState, serializeState } from "./logic.js";
 
-export const STORAGE_KEY = "flowboard.v1";
+export const STORAGE_KEY = "flowboard.v2";
+export const LEGACY_STORAGE_KEY = "flowboard.v1";
+export const BACKUP_KEY = "flowboard.backup";
+export const CORRUPT_KEY = "flowboard.corrupt";
 
 function defaultStorage() {
   if (typeof localStorage !== "undefined") return localStorage;
   return null;
 }
 
-// Charge l'état. Données de démo fournies par l'appelant si rien n'est stocké.
-export function loadState(storage = defaultStorage(), demoState = null) {
-  if (!storage) return demoState || emptyState();
+// Charge l'état et renvoie un rapport :
+// { state, migrated: bool, corrupted: bool, errors: [] }
+export function loadStateWithReport(storage = defaultStorage()) {
+  if (!storage) return { state: emptyState(), migrated: false, corrupted: false, errors: [] };
+
   const raw = storage.getItem(STORAGE_KEY);
-  if (!raw) {
-    const initial = demoState || emptyState();
-    saveState(initial, storage);
-    return initial;
+  if (raw) {
+    const res = deserializeState(raw);
+    if (res.ok) return { state: res.state, migrated: false, corrupted: false, errors: [] };
+    preserveCorrupt(storage, raw);
+    return { state: emptyState(), migrated: false, corrupted: true, errors: res.errors };
   }
-  const res = deserializeState(raw);
-  if (!res.ok) {
-    // Données corrompues : on repart d'un état vide sans écraser la démo.
-    console.warn("Flowboard : données locales illisibles, état vide utilisé.", res.errors);
-    return emptyState();
+
+  const legacy = storage.getItem(LEGACY_STORAGE_KEY);
+  if (legacy) {
+    const res = deserializeState(legacy);
+    if (res.ok) {
+      // Migration v1 vers v2 : on écrit sous la nouvelle clé, l'ancienne
+      // est conservée telle quelle comme filet de sécurité.
+      saveState(res.state, storage);
+      return { state: res.state, migrated: true, corrupted: false, errors: [] };
+    }
+    preserveCorrupt(storage, legacy);
+    return { state: emptyState(), migrated: false, corrupted: true, errors: res.errors };
   }
-  return res.state;
+
+  const initial = emptyState();
+  saveState(initial, storage);
+  return { state: initial, migrated: false, corrupted: false, errors: [] };
+}
+
+function preserveCorrupt(storage, raw) {
+  try {
+    // Ne pas écraser une copie corrompue plus ancienne si elle existe déjà.
+    if (!storage.getItem(CORRUPT_KEY)) storage.setItem(CORRUPT_KEY, raw);
+  } catch (e) {
+    console.warn("Flowboard : copie des données corrompues impossible.", e);
+  }
+}
+
+export function loadState(storage = defaultStorage()) {
+  return loadStateWithReport(storage).state;
 }
 
 export function saveState(state, storage = defaultStorage()) {
   if (!storage) return false;
   try {
+    const previous = storage.getItem(STORAGE_KEY);
+    if (previous && deserializeState(previous).ok) {
+      storage.setItem(BACKUP_KEY, previous);
+    }
     storage.setItem(STORAGE_KEY, serializeState(state));
     return true;
   } catch (e) {
@@ -40,9 +84,18 @@ export function saveState(state, storage = defaultStorage()) {
   }
 }
 
+// Efface tout : données, sauvegarde et copie corrompue.
 export function clearState(storage = defaultStorage()) {
   if (!storage) return;
   storage.removeItem(STORAGE_KEY);
+  storage.removeItem(LEGACY_STORAGE_KEY);
+  storage.removeItem(BACKUP_KEY);
+  storage.removeItem(CORRUPT_KEY);
+}
+
+export function getCorruptBackup(storage = defaultStorage()) {
+  if (!storage) return null;
+  return storage.getItem(CORRUPT_KEY);
 }
 
 export function exportStateJSON(state) {

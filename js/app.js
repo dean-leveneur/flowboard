@@ -3,24 +3,37 @@
 // localStorage ; la synchro Google est optionnelle (voir js/google.js).
 
 import * as L from "./logic.js";
-import { loadState, saveState, clearState, exportStateJSON, importStateJSON } from "./store.js";
-import { demoState } from "./demo.js";
 import {
+  loadStateWithReport, saveState, clearState, exportStateJSON,
+  importStateJSON, getCorruptBackup,
+} from "./store.js";
+import { mergeEvents, mergeTasks, syncWindow } from "./sync.js";
+import { GOOGLE_ORIGINS } from "./config.js";
+import {
+  googleSetClientId,
   googleConfigured,
   googleSignedIn,
   googleSignIn,
   googleSignOut,
   googleListCalendars,
   googleListEvents,
+  googleInsertEvent,
+  googlePatchEvent,
+  googleDeleteEvent,
   googleListTaskLists,
   googleListTasks,
+  googleInsertTask,
+  googlePatchTask,
+  googleDeleteTask,
 } from "./google.js";
 
 // ---------------------------------------------------------------------------
 // État
 // ---------------------------------------------------------------------------
 
-let state = loadState(undefined, demoState());
+const loadReport = loadStateWithReport();
+let state = loadReport.state;
+let syncing = false;
 let view = "today";
 let agendaMode = "week";
 let agendaAnchor = L.todayStr();
@@ -42,8 +55,22 @@ function esc(s) {
 }
 
 function save() {
-  saveState(state);
+  const ok = saveState(state);
+  if (!ok) toast("Sauvegarde locale impossible : pensez à exporter vos données en JSON.", true);
   updateBadges();
+  return ok;
+}
+
+function touch(item) {
+  item.updatedAt = new Date().toISOString();
+}
+
+// Suppression d'un élément synchronisé : on laisse un tombstone pour
+// supprimer aussi la copie Google à la prochaine synchro.
+function addTombstone(kind, googleId, containerId) {
+  if (!googleId) return;
+  if (state.sync.tombstones.some((t) => t.googleId === googleId)) return;
+  state.sync.tombstones.push({ kind, googleId, containerId, deletedAt: new Date().toISOString() });
 }
 
 function toast(msg, isError = false) {
@@ -168,10 +195,12 @@ function eventLine(ev) {
   <div class="ev-item">
     <div><span class="ev-time">${when}</span> <strong>${esc(ev.title)}</strong></div>
     ${loc || ev.notes ? `<div class="meta">${loc}${ev.notes ? " · " + esc(ev.notes) : ""}</div>` : ""}
-    <div class="meta">
+    ${ev.googleReadOnly
+      ? `<div class="meta">Agenda Google en lecture seule</div>`
+      : `<div class="meta">
       <button class="btn btn-ghost btn-sm" data-action="edit-event" data-id="${ev.id}">Modifier</button>
       <button class="btn btn-ghost btn-sm" data-action="del-event" data-id="${ev.id}" title="Supprimer">×</button>
-    </div>
+    </div>`}
   </div>`;
 }
 
@@ -193,6 +222,22 @@ function renderToday() {
   const nextExam = [...state.exams]
     .filter((e) => e.date >= today)
     .sort((a, b) => (a.date < b.date ? -1 : 1))[0];
+
+  if (L.isEmptyState(state)) {
+    return `
+    <p class="muted">${esc(L.formatDayFull(today))}</p>
+    <div class="card welcome">
+      <h2>Bienvenue dans Flowboard</h2>
+      <p>Votre tableau de bord est vide, sans aucune donnée d'exemple. Tout ce que vous ajoutez est enregistré dans ce navigateur et retrouvé à chaque visite.</p>
+      <p>Pour commencer :</p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button class="btn btn-primary" data-action="new-task">Ajouter une tâche</button>
+        <button class="btn" data-action="new-event">Ajouter un événement</button>
+        <button class="btn" data-action="goto-settings">Connecter Google</button>
+      </div>
+      <p class="muted small">La connexion Google (Agenda et Tasks) se configure dans les réglages. Sans elle, Flowboard fonctionne entièrement en local.</p>
+    </div>`;
+  }
 
   return `
   <p class="muted">${esc(L.formatDayFull(today))}</p>
@@ -351,7 +396,7 @@ function renderAgenda() {
     <h2>${headLabel}</h2>
     ${modeBtn("week", "Semaine")}
     ${modeBtn("month", "Mois")}
-    <button class="btn" data-action="import-google-events">Importer depuis Google Agenda</button>
+    <button class="btn" data-action="google-sync">Synchroniser Google</button>
   </div>
   ${body}
   `;
@@ -488,38 +533,67 @@ function renderHabits() {
 // Vue Réglages
 // ---------------------------------------------------------------------------
 
+function formatSyncDate(iso) {
+  if (!iso) return "jamais";
+  const d = new Date(iso);
+  return d.toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" });
+}
+
 function renderSettings() {
-  const googleOk = googleConfigured();
+  const configured = googleConfigured();
   const signedIn = googleSignedIn();
+  const corrupt = getCorruptBackup();
+  const origin = window.location.origin;
   return `
   <h2>Données</h2>
   <div class="card">
-    <p>Toutes les données sont stockées dans votre navigateur (localStorage). Rien n'est envoyé ailleurs, sauf la synchro Google si vous l'activez.</p>
+    <p>Toutes les données sont stockées dans votre navigateur (localStorage) et retrouvées à chaque visite. Rien n'est envoyé ailleurs, sauf la synchro Google si vous l'activez.</p>
+    ${corrupt ? `<p class="error-text">Des données locales illisibles ont été mises de côté pour ne rien perdre. Vous pouvez les télécharger pour les inspecter.</p>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+      <button class="btn" data-action="download-corrupt">Télécharger la copie des données illisibles</button>
+    </div>` : ""}
     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
       <button class="btn" data-action="export-json">Exporter en JSON</button>
       <button class="btn" data-action="import-json">Importer un JSON</button>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
     </div>
     <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
-      <button class="btn" data-action="reset-demo">Réinitialiser les données de démo</button>
-      <button class="btn btn-danger" data-action="clear-all">Tout effacer</button>
+      <button class="btn btn-danger" data-action="clear-all">Tout effacer (réinitialiser)</button>
     </div>
+    <p class="muted small">La réinitialisation efface toutes les données locales, y compris l'identifiant client Google. Les données déjà synchronisées restent dans votre compte Google.</p>
   </div>
 
   <h2>Synchronisation Google</h2>
   <div class="card">
-    ${googleOk
-      ? `<p>Identifiant client configuré. ${signedIn ? "Connecté à Google." : "Non connecté."}</p>
-         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-           ${signedIn
-             ? `<button class="btn" data-action="google-signout">Se déconnecter de Google</button>`
-             : `<button class="btn btn-accent" data-action="google-signin">Se connecter à Google</button>`}
-           <button class="btn" data-action="import-google-events" ${signedIn ? "" : "disabled"}>Importer les événements</button>
-           <button class="btn" data-action="import-google-tasks" ${signedIn ? "" : "disabled"}>Importer les tâches</button>
-         </div>
-         <p class="muted small">Lecture seule : Flowboard lit vos agendas et vos listes de tâches, il n'écrit rien dans votre compte Google. Les éléments importés sont copiés en local.</p>`
-      : `<p>La synchro Google n'est pas configurée.</p>
-         <p class="muted small">Pour l'activer : créez un identifiant client OAuth 2.0 (application Web) dans Google Cloud Console, activez les API Google Calendar et Google Tasks, puis collez l'identifiant client dans <code>js/config.js</code> (constante GOOGLE_CLIENT_ID) et ajoutez <code>http://localhost:8000</code> et <code>https://dean-leveneur.github.io</code> aux origines JavaScript autorisées. Détails dans le README.</p>`}
+    <p>Synchro bidirectionnelle avec Google Agenda et Google Tasks : créer, modifier ou supprimer ici ou dans Google, la synchro aligne les deux. Sans identifiant client, Flowboard fonctionne entièrement en local.</p>
+    <label>Identifiant client OAuth Google
+      <input type="text" id="google-client-id" value="${esc(state.settings.googleClientId || "")}" placeholder="123456789012-abc...apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+    </label>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;">
+      <button class="btn" data-action="save-client-id">Enregistrer l'identifiant</button>
+      <button class="btn btn-accent" data-action="google-connect">${signedIn ? "Reconnecter Google" : "Connecter Google"}</button>
+      <button class="btn" data-action="google-sync" ${syncing ? "disabled" : ""}>${syncing ? "Synchronisation en cours..." : "Synchroniser maintenant"}</button>
+      ${signedIn ? `<button class="btn" data-action="google-signout">Se déconnecter</button>` : ""}
+    </div>
+    <div id="sync-status" class="sync-status">
+      <p>État : ${!configured
+        ? "non configurée (aucun identifiant client). Mode local uniquement."
+        : signedIn ? "connectée à Google." : "identifiant enregistré, connexion Google à faire."}</p>
+      <p>Dernière synchronisation : ${esc(formatSyncDate(state.sync.lastSyncAt))}</p>
+      ${state.sync.lastSyncError ? `<p class="error-text">Dernière erreur : ${esc(state.sync.lastSyncError)}</p>` : ""}
+    </div>
+    <details>
+      <summary>Comment créer l'identifiant client (Google Cloud Console)</summary>
+      <ol class="steps">
+        <li>Ouvrez <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> et créez un projet (par exemple « Flowboard »).</li>
+        <li>Dans « API et services » puis « Bibliothèque », activez <strong>Google Calendar API</strong> et <strong>Google Tasks API</strong>.</li>
+        <li>Dans « API et services » puis « Écran de consentement OAuth », choisissez le type « Externe », renseignez le nom de l'application et votre e-mail, puis ajoutez votre compte Google comme utilisateur test.</li>
+        <li>Dans « API et services » puis « Identifiants », créez un identifiant OAuth 2.0 de type <strong>Application Web</strong>.</li>
+        <li>Dans « Origines JavaScript autorisées », ajoutez <code>${esc(origin)}</code>${GOOGLE_ORIGINS.includes(origin) ? "" : " (et, pour le site publié, <code>https://dean-leveneur.github.io</code>)"}.</li>
+        <li>Copiez l'identifiant client, collez-le dans le champ ci-dessus, enregistrez, puis cliquez sur « Connecter Google ».</li>
+      </ol>
+      <p class="muted small">L'identifiant client n'est pas un secret : il est stocké uniquement dans votre navigateur. Flowboard demandera l'accès en lecture à vos agendas, en écriture aux événements et aux tâches. Les agendas partagés en lecture seule sont affichés mais non modifiables. Priorités, projets, récurrences et sous-tâches restent locaux.</p>
+    </details>
   </div>
 
   <h2>Apparence</h2>
@@ -542,7 +616,7 @@ function renderSettings() {
 
   <h2>À propos</h2>
   <div class="card">
-    <p><strong>Flowboard</strong> v1.0.0, tableau de bord de productivité personnel.</p>
+    <p><strong>Flowboard</strong> v2.0.0, tableau de bord de productivité personnel.</p>
     <p class="muted small">Application web statique (HTML, CSS, JavaScript). Code source : <a href="https://github.com/dean-leveneur/flowboard" target="_blank" rel="noopener">github.com/dean-leveneur/flowboard</a>.</p>
   </div>
   `;
@@ -618,19 +692,27 @@ function openTaskModal(existing = null) {
   openModal(existing ? "Modifier la tâche" : "Nouvelle tâche", fieldTask(existing || {}), "Enregistrer", (d) => {
     const recurring = d.recurring ? { freq: d.recurring, interval: 1 } : null;
     if (existing) {
+      const syncedChanged =
+        existing.title !== d.title.trim() ||
+        (existing.notes || "") !== d.notes.trim() ||
+        (existing.due || null) !== (d.due || null);
       Object.assign(existing, {
         title: d.title.trim(), notes: d.notes.trim(), list: d.list.trim() || "Perso",
         project: d.project.trim(), priority: d.priority || null,
         due: d.due || null, recurring,
       });
+      if (syncedChanged) touch(existing);
     } else {
-      state.tasks.unshift({
+      const task = {
         id: L.uid(), title: d.title.trim(), notes: d.notes.trim(),
         list: d.list.trim() || "Perso", project: d.project.trim(),
         priority: d.priority || null, due: d.due || null,
         done: false, doneAt: null, recurring,
         subtasks: [], createdAt: L.todayStr(),
-      });
+        googleId: null, googleListId: null, updatedAt: null,
+      };
+      touch(task);
+      state.tasks.unshift(task);
     }
     save();
     closeModal();
@@ -667,8 +749,16 @@ function openEventModal(existing = null, defaultDay = L.todayStr()) {
       startTime: allDay ? "" : d.startTime, endTime: allDay ? "" : d.endTime,
       allDay, location: d.location.trim(), notes: d.notes.trim(),
     };
-    if (existing) Object.assign(existing, ev);
-    else state.events.push({ id: L.uid(), ...ev, googleId: null, calendarId: null });
+    if (existing) {
+      const syncedChanged = ["title", "start", "end", "startTime", "endTime", "allDay", "location", "notes"]
+        .some((f) => (existing[f] ?? null) !== (ev[f] ?? null));
+      Object.assign(existing, ev);
+      if (syncedChanged) touch(existing);
+    } else {
+      const created = { id: L.uid(), ...ev, googleId: null, calendarId: null, googleReadOnly: false, updatedAt: null };
+      touch(created);
+      state.events.push(created);
+    }
     save();
     closeModal();
     render();
@@ -768,12 +858,14 @@ document.addEventListener("click", (e) => {
       const t = findTask(id);
       if (!t) break;
       Object.assign(t, L.completeTask(t, today));
+      touch(t);
       save(); render();
       break;
     }
     case "del-task": {
       const t = findTask(id);
       if (t && confirmDelete(t.title)) {
+        addTombstone("task", t.googleId, t.googleListId);
         state.tasks = state.tasks.filter((x) => x.id !== id);
         save(); render(); toast("Tâche supprimée.");
       }
@@ -818,6 +910,7 @@ document.addEventListener("click", (e) => {
     case "del-event": {
       const ev = findEvent(id);
       if (ev && confirmDelete(ev.title)) {
+        addTombstone("event", ev.googleId, ev.calendarId);
         state.events = state.events.filter((x) => x.id !== id);
         save(); render(); toast("Événement supprimé.");
       }
@@ -936,30 +1029,48 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "import-json": $("#import-file")?.click(); break;
-    case "reset-demo":
-      if (window.confirm("Remplacer les données actuelles par les données de démo ?")) {
-        state = demoState();
-        save(); render(); toast("Données de démo restaurées.");
-      }
-      break;
     case "clear-all":
-      if (window.confirm("Tout effacer ? Cette action est définitive.")) {
+      if (window.confirm("Tout effacer et réinitialiser Flowboard ? Les données locales et l'identifiant client Google seront supprimés. Cette action est définitive.")) {
+        googleSignOut();
+        clearState();
         state = L.emptyState();
-        save(); render(); toast("Tout a été effacé.");
+        googleSetClientId("");
+        save(); applyTheme(); render(); toast("Flowboard a été réinitialisé.");
       }
       break;
+    case "download-corrupt": {
+      const raw = getCorruptBackup();
+      if (raw) {
+        const blob = new Blob([raw], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "flowboard-donnees-illisibles.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }
+      break;
+    }
+    case "goto-settings": setView("settings"); break;
+    case "save-client-id": {
+      const input = $("#google-client-id");
+      const value = input ? input.value.trim() : "";
+      state.settings.googleClientId = value;
+      googleSetClientId(value);
+      save(); render();
+      toast(value ? "Identifiant client enregistré." : "Identifiant client effacé. Mode local uniquement.");
+      break;
+    }
     case "close-modal": closeModal(); break;
     case "backdrop":
       if (e.target === el) closeModal();
       break;
-    case "google-signin": doGoogleSignIn(); break;
+    case "google-connect": doGoogleConnect(); break;
     case "google-signout":
       googleSignOut();
       render();
       toast("Déconnecté de Google.");
       break;
-    case "import-google-events": importGoogleEvents(); break;
-    case "import-google-tasks": importGoogleTasks(); break;
+    case "google-sync": syncGoogle(); break;
   }
 });
 
@@ -987,8 +1098,14 @@ document.addEventListener("change", (e) => {
         toast("Import refusé : " + res.errors[0], true);
         return;
       }
+      const keepClientId = state.settings.googleClientId;
       state = res.state;
+      if (!state.settings.googleClientId && keepClientId) {
+        state.settings.googleClientId = keepClientId;
+      }
+      googleSetClientId(state.settings.googleClientId);
       save();
+      applyTheme();
       render();
       toast("Données importées.");
     };
@@ -1011,63 +1128,151 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// Synchro Google (import en lecture seule)
+// Synchro Google bidirectionnelle (Agenda et Tasks)
 // ---------------------------------------------------------------------------
 
-async function doGoogleSignIn() {
+function setSyncError(message) {
+  state.sync.lastSyncError = message || "";
+  save();
+}
+
+async function doGoogleConnect() {
+  // Le champ peut contenir un identifiant pas encore enregistré.
+  const input = $("#google-client-id");
+  if (input && input.value.trim() !== (state.settings.googleClientId || "")) {
+    state.settings.googleClientId = input.value.trim();
+    googleSetClientId(state.settings.googleClientId);
+    save();
+  }
   try {
     await googleSignIn();
     toast("Connecté à Google.");
     render();
   } catch (err) {
+    setSyncError(err.message);
     toast(err.message, true);
+    render();
   }
 }
 
-async function importGoogleEvents() {
+async function syncGoogle() {
+  if (syncing) return;
+  if (!googleConfigured()) {
+    const msg = "Synchro impossible : aucun identifiant client Google. Renseignez-le dans les réglages, ou continuez en mode local.";
+    setSyncError(msg);
+    toast(msg, true);
+    setView("settings");
+    return;
+  }
+  syncing = true;
+  render();
   try {
+    if (!googleSignedIn()) await googleSignIn();
+
+    const today = L.todayStr();
+    const window = syncWindow(today);
+    const lastSyncAt = state.sync.lastSyncAt;
+    const tombstones = state.sync.tombstones;
+    const taskTombstoneIds = new Set(tombstones.filter((t) => t.kind === "task").map((t) => t.googleId));
+    const eventTombstoneIds = new Set(tombstones.filter((t) => t.kind === "event").map((t) => t.googleId));
+
+    // 1. Lecture complète côté Google. Si une lecture échoue, on arrête
+    //    avant toute modification : aucune donnée locale n'est touchée.
     const calendars = await googleListCalendars();
-    const primary = calendars.find((c) => c.primary) || calendars[0];
-    if (!primary) { toast("Aucun agenda trouvé.", true); return; }
-    const from = L.todayStr();
-    const to = L.addDaysStr(from, 60);
-    const events = await googleListEvents(primary.id, from, to);
-    let added = 0;
-    for (const ev of events) {
-      if (state.events.some((x) => x.googleId === ev.googleId)) continue;
-      state.events.push({ id: L.uid(), ...ev });
-      added++;
+    const taskLists = await googleListTaskLists();
+    const remoteEvents = [];
+    for (const cal of calendars) {
+      remoteEvents.push(...await googleListEvents(cal, window.from, window.to));
     }
-    save();
-    render();
-    toast(`${added} événement(s) importé(s) depuis ${primary.summary}.`);
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
+    const remoteTasks = [];
+    for (const list of taskLists) {
+      remoteTasks.push(...await googleListTasks(list));
+    }
 
-async function importGoogleTasks() {
-  try {
-    const lists = await googleListTaskLists();
-    const first = lists[0];
-    if (!first) { toast("Aucune liste de tâches trouvée.", true); return; }
-    const tasks = await googleListTasks(first.id);
-    let added = 0;
-    for (const t of tasks) {
-      if (state.tasks.some((x) => x.googleId === t.googleId)) continue;
-      state.tasks.unshift({
-        id: L.uid(), title: t.title, notes: t.notes, list: first.title,
-        project: "", priority: null, due: t.due, done: t.done,
-        doneAt: t.done ? L.todayStr() : null, recurring: null,
-        subtasks: [], createdAt: L.todayStr(), googleId: t.googleId,
-      });
-      added++;
-    }
+    const primaryCalendar = calendars.find((c) => c.primary && !c.readOnly)
+      || calendars.find((c) => !c.readOnly) || null;
+    const defaultTaskList = taskLists[0] || null;
+
+    // 2. Fusion (logique pure, voir js/sync.js).
+    const mergedTasks = mergeTasks(state.tasks, remoteTasks, {
+      lastSyncAt, tombstoneIds: taskTombstoneIds, today,
+    });
+    const mergedEvents = mergeEvents(state.events, remoteEvents, {
+      lastSyncAt, tombstoneIds: eventTombstoneIds, window,
+    });
+    state.tasks = mergedTasks.tasks;
+    state.events = mergedEvents.events;
     save();
-    render();
-    toast(`${added} tâche(s) importée(s) depuis ${first.title}.`);
+
+    const counts = { created: 0, updated: 0, deleted: 0 };
+
+    // 3. Suppressions distantes (tombstones). Un échec conserve le tombstone.
+    const remainingTombstones = [];
+    for (const tomb of tombstones) {
+      try {
+        if (tomb.kind === "task") await googleDeleteTask(tomb.containerId || defaultTaskList?.id, tomb.googleId);
+        else await googleDeleteEvent(tomb.containerId || primaryCalendar?.id, tomb.googleId);
+        counts.deleted++;
+      } catch (err) {
+        remainingTombstones.push(tomb);
+        throw err;
+      }
+    }
+    state.sync.tombstones = remainingTombstones;
+    save();
+
+    // 4. Créations et mises à jour côté Google. Chaque succès est
+    //    enregistré immédiatement (googleId renseigné), donc un échec
+    //    en cours de route ne crée pas de doublon à la synchro suivante.
+    if (mergedTasks.pushCreates.length > 0 && !defaultTaskList) {
+      throw new Error("Aucune liste de tâches Google disponible pour créer les tâches locales.");
+    }
+    for (const task of mergedTasks.pushCreates) {
+      const created = await googleInsertTask(defaultTaskList.id, task);
+      task.googleId = created.googleId;
+      task.googleListId = defaultTaskList.id;
+      task.updatedAt = created.updatedAt || task.updatedAt;
+      counts.created++;
+      save();
+    }
+    for (const upd of mergedTasks.pushUpdates) {
+      const updated = await googlePatchTask(upd.googleListId, upd.googleId, upd.task);
+      upd.task.updatedAt = updated.updatedAt || upd.task.updatedAt;
+      counts.updated++;
+      save();
+    }
+    if (mergedEvents.pushCreates.length > 0 && !primaryCalendar) {
+      throw new Error("Aucun agenda Google modifiable disponible pour créer les événements locaux.");
+    }
+    for (const ev of mergedEvents.pushCreates) {
+      const created = await googleInsertEvent(primaryCalendar.id, ev);
+      ev.googleId = created.googleId;
+      ev.calendarId = primaryCalendar.id;
+      ev.googleReadOnly = false;
+      ev.updatedAt = created.updatedAt || ev.updatedAt;
+      counts.created++;
+      save();
+    }
+    for (const upd of mergedEvents.pushUpdates) {
+      const updated = await googlePatchEvent(upd.calendarId, upd.googleId, upd.event);
+      upd.event.updatedAt = updated.updatedAt || upd.event.updatedAt;
+      counts.updated++;
+      save();
+    }
+
+    state.sync.lastSyncAt = new Date().toISOString();
+    state.sync.lastSyncError = "";
+    save();
+    const imported = mergedTasks.stats.imported + mergedEvents.stats.imported;
+    const pulled = mergedTasks.stats.updatedLocal + mergedEvents.stats.updatedLocal;
+    const removed = mergedTasks.stats.deletedLocal + mergedEvents.stats.deletedLocal;
+    toast(`Synchro terminée : ${imported} importé(s), ${counts.created} créé(s) dans Google, ${counts.updated + pulled} mis à jour, ${counts.deleted + removed} supprimé(s).`);
   } catch (err) {
-    toast(err.message, true);
+    setSyncError(err.message);
+    toast("Synchro échouée, données locales conservées : " + err.message, true);
+  } finally {
+    syncing = false;
+    render();
   }
 }
 
@@ -1117,5 +1322,11 @@ $("#btn-new-task").addEventListener("click", () => openTaskModal());
 $("#btn-new-event").addEventListener("click", () => openEventModal());
 $("#btn-theme").addEventListener("click", () => toggleTheme());
 
+googleSetClientId(state.settings.googleClientId || "");
 applyTheme();
 setView("today");
+if (loadReport.corrupted) {
+  toast("Données locales illisibles mises de côté sans perte : voir les réglages pour les télécharger.", true);
+} else if (loadReport.migrated) {
+  toast("Données migrées vers le format v2.");
+}
