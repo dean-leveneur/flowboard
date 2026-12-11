@@ -1328,5 +1328,7 @@ setView("today");
 if (loadReport.corrupted) {
   toast("Données locales illisibles mises de côté sans perte : voir les réglages pour les télécharger.", true);
 } else if (loadReport.migrated) {
-  toast("Données migrées vers le format v2.");
+  toast(loadReport.demoPurged > 0
+    ? "Données migrées vers le format v2, anciennes données d'exemple retirées."
+    : "Données migrées vers le format v2.");
 }

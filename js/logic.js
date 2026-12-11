@@ -453,3 +453,45 @@ export function deserializeState(json) {
 export function uid() {
   return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 }
+
+// Purge des données fictives de la v1 lors de la migration : si l'état
+// contient la signature des anciennes données d'exemple (candidatures
+// "Entreprise Exemple" ou "Société Démo"), les éléments d'exemple connus
+// sont retirés. Tout élément ajouté par l'utilisateur est conservé.
+const DEMO_TITLES = {
+  tasks: [
+    "Réviser le chapitre 4 (boucles et récursivité)",
+    "Courir 5 km",
+    "Préparer la présentation du projet",
+    "Relire les notes de la réunion d'équipe",
+    "Acheter des piles pour la souris",
+  ],
+  events: [
+    "Cours de mathématiques",
+    "Entraînement de course",
+    "Partiel de mathématiques",
+    "Week-end en famille",
+  ],
+  exams: ["Partiel de mathématiques", "QCM de programmation"],
+  habits: ["Course à pied", "Muay-thaï", "Lire 20 minutes"],
+};
+const DEMO_COMPANIES = ["Entreprise Exemple", "Société Démo"];
+
+export function stripDemoData(state) {
+  const hasDemoSignature = (state.applications || []).some((a) =>
+    DEMO_COMPANIES.includes(a.company)
+  );
+  if (!hasDemoSignature) return { state, purged: 0 };
+  let purged = 0;
+  const filterOut = (items, isDemo) => items.filter((item) => {
+    if (isDemo(item)) { purged++; return false; }
+    return true;
+  });
+  const out = { ...state };
+  out.tasks = filterOut(state.tasks || [], (t) => DEMO_TITLES.tasks.includes(t.title));
+  out.events = filterOut(state.events || [], (e) => DEMO_TITLES.events.includes(e.title));
+  out.exams = filterOut(state.exams || [], (e) => DEMO_TITLES.exams.includes(e.title));
+  out.habits = filterOut(state.habits || [], (h) => DEMO_TITLES.habits.includes(h.name));
+  out.applications = filterOut(state.applications || [], (a) => DEMO_COMPANIES.includes(a.company));
+  return { state: out, purged };
+}

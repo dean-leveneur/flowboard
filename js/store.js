@@ -13,7 +13,7 @@
 // - saveState renvoie false si l'écriture échoue, pour que l'interface
 //   puisse prévenir l'utilisateur au lieu de perdre des données.
 
-import { deserializeState, emptyState, serializeState } from "./logic.js";
+import { deserializeState, emptyState, serializeState, stripDemoData } from "./logic.js";
 
 export const STORAGE_KEY = "flowboard.v2";
 export const LEGACY_STORAGE_KEY = "flowboard.v1";
@@ -42,10 +42,12 @@ export function loadStateWithReport(storage = defaultStorage()) {
   if (legacy) {
     const res = deserializeState(legacy);
     if (res.ok) {
-      // Migration v1 vers v2 : on écrit sous la nouvelle clé, l'ancienne
-      // est conservée telle quelle comme filet de sécurité.
-      saveState(res.state, storage);
-      return { state: res.state, migrated: true, corrupted: false, errors: [] };
+      // Migration v1 vers v2 : purge des anciennes données fictives si
+      // présentes, écriture sous la nouvelle clé, ancienne clé conservée
+      // telle quelle comme filet de sécurité.
+      const { state, purged } = stripDemoData(res.state);
+      saveState(state, storage);
+      return { state, migrated: true, corrupted: false, errors: [], demoPurged: purged };
     }
     preserveCorrupt(storage, legacy);
     return { state: emptyState(), migrated: false, corrupted: true, errors: res.errors };

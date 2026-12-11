@@ -119,3 +119,31 @@ test("saveState renvoie false si le stockage refuse l'écriture", () => {
   };
   assert.equal(saveState(emptyState(), failing), false);
 });
+
+test("migration v1 : les données fictives sont purgées, le réel est conservé", async () => {
+  const { stripDemoData } = await import("../js/logic.js");
+  const storage = memoryStorage();
+  const v1 = {
+    version: 1,
+    tasks: [
+      { id: "d1", title: "Courir 5 km" },
+      { id: "r1", title: "Ma vraie tâche" },
+    ],
+    events: [{ id: "d2", title: "Cours de mathématiques", start: "2026-12-12" }],
+    applications: [{ id: "d3", company: "Entreprise Exemple", role: "Stage Développeur Web" }],
+    exams: [],
+    habits: [{ id: "d4", name: "Lire 20 minutes", color: "#27ae60", days: {} }],
+    settings: { darkMode: false, googleClientId: "" },
+  };
+  storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(v1));
+  const report = loadStateWithReport(storage);
+  assert.equal(report.migrated, true);
+  assert.ok(report.demoPurged >= 4);
+  assert.deepEqual(report.state.tasks.map((t) => t.title), ["Ma vraie tâche"]);
+  assert.deepEqual(report.state.events, []);
+  assert.deepEqual(report.state.applications, []);
+  assert.deepEqual(report.state.habits, []);
+  // Sans signature de démo, rien n'est retiré.
+  const clean = stripDemoData(report.state);
+  assert.equal(clean.purged, 0);
+});
