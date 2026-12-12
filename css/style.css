@@ -87,6 +87,7 @@ body {
 .nav-item.active { background: var(--border); font-weight: 600; }
 .nav-ico { width: 18px; text-align: center; color: var(--muted); }
 .nav-item.active .nav-ico { color: var(--text); }
+.nav-label-short { display: none; }
 .badge {
   margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px;
   border-radius: 10px; background: var(--danger); color: #fff;
@@ -110,6 +111,19 @@ body {
 
 h2 { font-size: 18px; margin: 28px 0 10px; }
 h2:first-child { margin-top: 0; }
+.section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin: 28px 0 10px;
+}
+.section-head h2 { margin: 0; }
+.section-head:first-child { margin-top: 0; }
+
+/* Ajout rapide, dans le contexte de la vue */
+.quick-add { display: flex; gap: 8px; margin-bottom: 12px; }
+.quick-add input { flex: 1; min-width: 0; }
+.quick-add-row { display: flex; gap: 8px; align-items: flex-start; }
+.quick-add-row .quick-add { flex: 1; min-width: 0; }
+.welcome-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 h3 { font-size: 15px; margin: 18px 0 8px; }
 p { margin: 6px 0; }
 .muted { color: var(--muted); }
@@ -285,15 +299,120 @@ details summary { cursor: pointer; font-weight: 600; }
   .pipeline { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
+  /* Navigation basse fixe, toutes les vues visibles sans défilement */
   #app { flex-direction: column; }
-  #sidebar { width: 100%; height: auto; position: static; padding: 10px; }
-  #nav { flex-direction: row; overflow-x: auto; }
-  .nav-item { white-space: nowrap; }
-  .sidebar-foot { display: none; }
-  #main { padding: 16px 16px 48px; }
-  .cal-day { min-height: 64px; }
+  #sidebar {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 40;
+    width: 100%; height: auto;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    border-right: 0; border-top: 1px solid var(--border);
+    background: var(--bg-soft);
+  }
+  .brand, .sidebar-foot { display: none; }
+  #nav { flex-direction: row; gap: 0; }
+  .nav-item {
+    flex: 1; min-width: 0; min-height: 54px;
+    flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; padding: 6px 2px; position: relative;
+    font-size: 10.5px; text-align: center; white-space: nowrap;
+  }
+  .nav-ico { width: auto; font-size: 19px; line-height: 1.1; }
+  .nav-label { display: none; }
+  .nav-label-short {
+    display: block; max-width: 100%;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .nav-item .badge {
+    position: absolute; top: 2px; right: calc(50% - 20px);
+    margin-left: 0; min-width: 18px; height: 18px; font-size: 11px;
+  }
+
+  /* Contenu : en-tête compact, place pour la nav basse */
+  #main { padding: 14px 14px calc(92px + env(safe-area-inset-bottom)); }
+  #topbar { margin-bottom: 14px; flex-wrap: nowrap; }
+  #view-title { font-size: 22px; }
+  h2 { font-size: 17px; margin: 24px 0 10px; }
+  .section-head { margin: 24px 0 10px; }
+  .section-head:first-child { margin-top: 0; }
+
+  /* Zones tactiles d'au moins 44 px */
+  .btn { min-height: 44px; padding: 10px 14px; }
+  .btn-sm { min-height: 40px; padding: 8px 11px; }
+  .chip { min-height: 40px; padding: 8px 14px; }
+  .check { width: 26px; height: 26px; font-size: 15px; }
+  .subtasks .check { width: 22px; height: 22px; font-size: 12px; }
+  .subtasks li { padding: 5px 0; }
+  input[type="text"], input[type="date"], input[type="time"], input[type="url"],
+  input[type="search"], select, textarea {
+    font-size: 16px; /* évite le zoom automatique sur iOS */
+    min-height: 44px; padding: 10px 12px;
+  }
+  textarea { min-height: 72px; }
+  details summary { min-height: 44px; display: flex; align-items: center; }
+
+  /* Cartes et listes pleine largeur */
+  .card { padding: 14px; }
+  .subtasks { margin-left: 14px; }
+  .sub-add { margin-left: 0; }
+  .sub-add input { min-height: 44px; }
+  .welcome { padding: 16px; }
+  .welcome-actions { flex-direction: column; }
+  .welcome-actions .btn { width: 100%; }
+  .quick-add .btn { flex-shrink: 0; }
+  .quick-add-row { flex-wrap: wrap; }
+  .quick-add-row .quick-add { flex: 1 1 100%; margin-bottom: 0; }
+  .quick-add-row > .btn { flex: 1; }
+  .quick-add-row { margin-bottom: 12px; }
+
+  /* Filtres tâches : recherche pleine largeur, tris deux par ligne */
+  .filters { gap: 8px; }
+  .filters input[type="search"] { flex: 1 1 100%; max-width: none; }
+  .filters select { flex: 1 1 44%; min-width: 0; }
+
+  /* Pipeline stage : une colonne, cartes pleine largeur */
   .pipeline { grid-template-columns: 1fr; }
-  .form-row { flex-direction: column; gap: 0; }
+  .pipe-card { padding: 12px; }
+
+  /* Habitudes : nom et série en haut, 14 jours en grille 7 par ligne */
+  .habit-row { flex-wrap: wrap; gap: 8px 10px; }
+  .habit-days {
+    order: 3; flex: 1 1 100%; margin-left: 0; gap: 6px;
+  }
+  .habit-day { flex: 1 1 calc(100% / 7 - 6px); height: 40px; font-size: 12.5px; }
+  .streak { order: 2; flex: 1 1 100%; white-space: normal; }
+  .habit-row > .btn { order: 1; flex-shrink: 0; margin-left: auto; }
+
+  /* Agenda */
+  .cal-head { gap: 8px; }
+  .cal-head h2 { flex: 1 1 100%; order: -1; font-size: 17px; }
+  .cal-head .btn[data-action="agenda-prev"],
+  .cal-head .btn[data-action="agenda-next"] { min-width: 44px; }
+  .cal-day { min-height: 58px; padding: 4px; }
+  .cal-ev { font-size: 10.5px; padding: 1px 3px; }
+  .cal-dow { font-size: 11px; padding: 6px 2px; }
+
+  /* Modale en feuille basse, actions toujours accessibles */
+  .modal-backdrop { padding: 0; align-items: flex-end; }
+  .modal {
+    max-width: none; width: 100%;
+    border-radius: 16px 16px 0 0;
+    max-height: 94dvh;
+    padding: 18px 16px calc(14px + env(safe-area-inset-bottom));
+  }
+  .modal-actions {
+    position: sticky; bottom: calc(-14px - env(safe-area-inset-bottom));
+    background: var(--surface);
+    padding: 12px 0 calc(2px + env(safe-area-inset-bottom));
+    margin-top: 14px; border-top: 1px solid var(--border);
+  }
+  .modal-actions .btn { flex: 1; min-height: 48px; }
+  .modal-actions .btn-danger { flex: 0 1 auto; }
+  .modal-actions-spacer { display: none; }
+  .form-row { gap: 10px; }
+
+  /* Toasts au-dessus de la nav basse */
+  #toast-root { bottom: calc(84px + env(safe-area-inset-bottom)); width: calc(100% - 28px); }
+  .toast { text-align: center; }
 }
 
 /* Accueil (v3, 100 % local) */
@@ -313,7 +432,7 @@ details summary { cursor: pointer; font-weight: 600; }
 .tg-day-head {
   font: inherit; background: transparent; border: 0; cursor: pointer;
   padding: 8px 4px 6px; text-align: center; color: var(--text);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border); min-width: 0;
   display: flex; flex-direction: column; align-items: center; gap: 1px;
 }
 .tg-day-head:last-child { border-right: 0; }
@@ -331,7 +450,7 @@ details summary { cursor: pointer; font-weight: 600; }
   padding: 5px 6px 0 0; border-right: 1px solid var(--border);
 }
 .tg-allday-cell {
-  min-height: 26px; padding: 3px; cursor: pointer;
+  min-height: 26px; padding: 3px; cursor: pointer; min-width: 0;
   border-right: 1px solid var(--border);
 }
 .tg-allday-cell:last-child { border-right: 0; }
@@ -349,7 +468,7 @@ details summary { cursor: pointer; font-weight: 600; }
   font-size: 11px; color: var(--muted); white-space: nowrap;
 }
 .tg-col {
-  position: relative; cursor: pointer;
+  position: relative; cursor: pointer; min-width: 0;
   border-right: 1px solid var(--border);
   background:
     repeating-linear-gradient(to bottom, transparent 0, transparent 47px, var(--border) 47px, var(--border) 48px),
@@ -362,11 +481,12 @@ details summary { cursor: pointer; font-weight: 600; }
   background: var(--accent-soft); color: var(--text);
   border: 1px solid var(--accent); border-left: 3px solid var(--accent);
   border-radius: 5px; padding: 2px 6px; font-size: 12.5px; line-height: 1.3;
-  touch-action: none; user-select: none; -webkit-user-select: none;
+  touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .tg-ev:hover { filter: brightness(0.97); }
 .tg-ev.dragging {
-  z-index: 10; opacity: 0.92; cursor: grabbing;
+  z-index: 10; opacity: 0.92; cursor: grabbing; touch-action: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
 }
 .tg-ev-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -381,3 +501,14 @@ details summary { cursor: pointer; font-weight: 600; }
 }
 .cal-ev { cursor: pointer; }
 .cal-more { background: var(--bg-soft); color: var(--muted); font-weight: 600; }
+
+/* Agenda sur petit écran : fenêtre de 3 jours sans défilement horizontal.
+   En fin de fichier pour passer après les règles de base de la grille. */
+@media (max-width: 760px) {
+  .tg-head, .tg-allday, .tg-body { min-width: 0; }
+  .tg-day-view .tg-head, .tg-day-view .tg-allday, .tg-day-view .tg-body { min-width: 0; }
+  .tg-scroll { max-height: 62dvh; }
+  .tg-allday-label { font-size: 10px; padding-right: 4px; }
+  .tg-allday-cell { min-height: 34px; }
+  .tg-ev { font-size: 12px; padding: 3px 5px; }
+}

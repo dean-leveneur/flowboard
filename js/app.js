@@ -84,6 +84,11 @@ function setView(next) {
 
 const HOUR_H = 48; // hauteur d'une heure dans la grille agenda, en pixels
 
+// Petit écran : navigation basse, agenda en fenêtre de 3 jours.
+const mobileQuery = window.matchMedia("(max-width: 760px)");
+function isMobile() { return mobileQuery.matches; }
+function agendaMaxDays() { return isMobile() ? 3 : 7; }
+
 function render() {
   const root = $("#view");
   const prevScroll = $(".tg-scroll")?.scrollTop ?? null;
@@ -167,8 +172,18 @@ function taskRow(t, today, opts = {}) {
   </div>`;
 }
 
-function eventLine(ev) {
-  const when = L.isAllDayEvent(ev)
+// Ajout rapide d'une tâche, dans le contexte de la vue (pas de bouton
+// persistant sur toutes les pages). due = échéance pré-remplie ou "".
+function quickAddTaskHtml(due, placeholder) {
+  return `
+  <div class="quick-add">
+    <input type="text" data-quick-task="${esc(due)}" placeholder="${esc(placeholder)}"
+      aria-label="Nouvelle tâche" autocomplete="off" enterkeyhint="done">
+    <button class="btn btn-primary" data-action="quick-add-task" data-due="${esc(due)}">Ajouter</button>
+  </div>`;
+}
+
+function eventLine(ev) {  const when = L.isAllDayEvent(ev)
     ? "Journée"
     : `${esc(ev.startTime || "")}${ev.endTime ? " - " + esc(ev.endTime) : ""}`;
   const loc = ev.location ? ` · ${esc(ev.location)}` : "";
@@ -209,7 +224,7 @@ function renderToday() {
       <h2>Bienvenue dans Flowboard</h2>
       <p>Votre tableau de bord est vide, sans aucune donnée d'exemple. Tout ce que vous ajoutez est enregistré dans ce navigateur et retrouvé à chaque visite.</p>
       <p>Pour commencer :</p>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      <div class="welcome-actions">
         <button class="btn btn-primary" data-action="new-task">Ajouter une tâche</button>
         <button class="btn" data-action="new-event">Ajouter un événement</button>
         <button class="btn" data-action="goto-settings">Importer mes données</button>
@@ -232,12 +247,18 @@ function renderToday() {
       </div>
       <button class="btn btn-sm" data-action="goto-stage">Voir</button></div></div>`).join("")}
 
-  <h2>Agenda du jour</h2>
+  <div class="section-head">
+    <h2>Agenda du jour</h2>
+    <button class="btn btn-sm" data-action="new-event" data-day="${today}">+ Événement</button>
+  </div>
   ${todaysEvents.length === 0
     ? `<p class="empty">Rien de prévu aujourd'hui.</p>`
     : todaysEvents.map(eventLine).join("")}
 
-  <h2>Tâches du jour</h2>
+  <div class="section-head">
+    <h2>Tâches du jour</h2>
+  </div>
+  ${quickAddTaskHtml(today, "Ajouter une tâche pour aujourd'hui...")}
   ${todaysTasks.length === 0
     ? `<p class="empty">Aucune tâche pour aujourd'hui. Profitez-en.</p>`
     : todaysTasks.map((t) => taskRow(t, today)).join("")}
@@ -275,6 +296,10 @@ function renderTasks() {
   const opt = (v, cur, label) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
 
   return `
+  <div class="quick-add-row">
+    ${quickAddTaskHtml("", "Nouvelle tâche...")}
+    <button class="btn" data-action="new-task" title="Nouvelle tâche avec tous les champs (N)">Plus d'options</button>
+  </div>
   <div class="filters">
     <input type="search" id="f-query" placeholder="Rechercher une tâche..." value="${esc(taskFilter.query)}" aria-label="Rechercher">
     <select id="f-status" aria-label="Statut">
@@ -298,7 +323,6 @@ function renderTasks() {
       ${opt("", taskFilter.project, "Tous les projets")}
       ${projects.map((p) => opt(p, taskFilter.project, p)).join("")}
     </select>
-    <button class="btn btn-primary" data-action="new-task">+ Nouvelle tâche</button>
   </div>
   <p class="muted small">${filtered.length} tâche(s) affichée(s) · ${doneCount} terminée(s) au total</p>
   ${filtered.length === 0
@@ -382,7 +406,7 @@ function renderTimeGrid(days) {
       </div>
     </div>
   </div>
-  <p class="muted small">Cliquez sur un créneau vide pour créer un événement à cette heure, sur un événement pour l'éditer, et glissez un événement pour le déplacer. Cliquez dans la ligne « Journée » pour un événement journée entière.</p>`;
+  <p class="muted small">Touchez ou cliquez sur un créneau vide pour créer un événement à cette heure, sur un événement pour l'éditer. Pour déplacer un événement : glisser à la souris, appui long puis glisser au tactile. Touchez la ligne « Journée » pour un événement journée entière.</p>`;
 }
 
 function renderAgenda() {
@@ -396,8 +420,10 @@ function renderAgenda() {
     headLabel = L.formatDayFull(agendaAnchor);
     body = renderTimeGrid([agendaAnchor]);
   } else if (agendaMode === "week") {
-    const days = L.weekDays(agendaAnchor);
-    headLabel = `Semaine du ${L.formatDayNum(days[0])} au ${L.formatDayNum(days[6])}`;
+    const days = L.agendaWindow(agendaAnchor, "week", agendaMaxDays());
+    headLabel = days.length === 7
+      ? `Semaine du ${L.formatDayNum(days[0])} au ${L.formatDayNum(days[6])}`
+      : `Du ${L.formatDayNum(days[0])} au ${L.formatDayNum(days[days.length - 1])}`;
     body = renderTimeGrid(days);
   } else {
     const anchor = L.parseDay(agendaAnchor);
@@ -421,7 +447,7 @@ function renderAgenda() {
         </div>`;
       }).join("")}
     </div>
-    <p class="muted small">Cliquez sur un jour pour créer un événement, sur un événement pour l'éditer.</p>
+    <p class="muted small">Touchez ou cliquez sur un jour pour créer un événement, sur un événement pour l'éditer.</p>
     <div id="month-day-detail"></div>`;
   }
 
@@ -543,7 +569,7 @@ function renderHabits() {
   <div style="margin-bottom: 12px;">
     <button class="btn btn-primary" data-action="new-habit">+ Nouvelle habitude</button>
   </div>
-  <p class="muted small">Cliquez sur un jour pour cocher ou décocher. La série compte les jours consécutifs jusqu'à aujourd'hui.</p>
+  <p class="muted small">Touchez ou cliquez sur un jour pour cocher ou décocher. La série compte les jours consécutifs jusqu'à aujourd'hui.</p>
   ${state.habits.length === 0 ? `<p class="empty">Aucune habitude suivie.</p>` : state.habits.map((h) => {
     const streak = L.habitStreak(h, today);
     const days = [];
@@ -885,6 +911,21 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "new-task": openTaskModal(); break;
+    case "quick-add-task": {
+      const input = $(`[data-quick-task="${el.dataset.due || ""}"]`);
+      const title = input?.value.trim();
+      if (title) {
+        state.tasks.unshift({
+          id: L.uid(), title, notes: "", list: "Perso", project: "",
+          priority: null, due: el.dataset.due || null,
+          done: false, doneAt: null, recurring: null,
+          subtasks: [], createdAt: today,
+        });
+        save(); render(); toast("Tâche ajoutée.");
+        $(`[data-quick-task="${el.dataset.due || ""}"]`)?.focus();
+      }
+      break;
+    }
     case "add-sub": {
       const t = findTask(id);
       const input = $(`[data-sub-input="${id}"]`);
@@ -951,13 +992,13 @@ document.addEventListener("click", (e) => {
       break;
     case "agenda-prev":
       if (agendaMode === "day") agendaAnchor = L.addDaysStr(agendaAnchor, -1);
-      else if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, -7);
+      else if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, -agendaMaxDays());
       else agendaAnchor = shiftMonth(agendaAnchor, -1);
       render();
       break;
     case "agenda-next":
       if (agendaMode === "day") agendaAnchor = L.addDaysStr(agendaAnchor, 1);
-      else if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, 7);
+      else if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, agendaMaxDays());
       else agendaAnchor = shiftMonth(agendaAnchor, 1);
       render();
       break;
@@ -1105,8 +1146,12 @@ document.addEventListener("change", (e) => {
   }
 });
 
-// Entrée dans les champs "ajouter une sous-tâche / un point de révision".
+// Entrée dans les champs d'ajout rapide (tâche, sous-tâche, révision).
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches("[data-quick-task]")) {
+    const due = e.target.dataset.quickTask;
+    $(`[data-action="quick-add-task"][data-due="${due}"]`)?.click();
+  }
   if (e.key === "Enter" && e.target.matches("[data-sub-input]")) {
     const id = e.target.dataset.subInput;
     $(`[data-action="add-sub"][data-id="${id}"]`)?.click();
@@ -1161,13 +1206,9 @@ document.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------------------
 
 let dragState = null;
+let pendingTouchDrag = null;
 
-document.addEventListener("pointerdown", (e) => {
-  if (e.button !== undefined && e.button !== 0) return;
-  const block = e.target.closest(".tg-ev");
-  if (!block || block.dataset.draggable !== "1") return;
-  const ev = findEvent(block.dataset.id);
-  if (!ev) return;
+function armDrag(e, block, ev) {
   dragState = {
     block,
     ev,
@@ -1181,9 +1222,50 @@ document.addEventListener("pointerdown", (e) => {
     dragging: false,
     pointerId: e.pointerId,
   };
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (e.button !== undefined && e.button !== 0) return;
+  const block = e.target.closest(".tg-ev");
+  if (!block || block.dataset.draggable !== "1") return;
+  const ev = findEvent(block.dataset.id);
+  if (!ev) return;
+  if (e.pointerType === "touch") {
+    // Au tactile, le glisser démarre après un appui long : un geste qui
+    // bouge tout de suite reste un défilement de l'agenda, un tap édite.
+    pendingTouchDrag = {
+      block, ev, pointerId: e.pointerId,
+      startX: e.clientX, startY: e.clientY,
+      timer: setTimeout(() => {
+        if (!pendingTouchDrag) return;
+        const p = pendingTouchDrag;
+        pendingTouchDrag = null;
+        armDrag({ clientX: p.startX, clientY: p.startY, pointerId: p.pointerId }, p.block, p.ev);
+        dragState.dragging = true;
+        dragState.block.classList.add("dragging");
+        try { dragState.block.setPointerCapture(p.pointerId); } catch { /* ignoré */ }
+        if (navigator.vibrate) navigator.vibrate(10);
+      }, 350),
+    };
+    return;
+  }
+  armDrag(e, block, ev);
 });
 
+function cancelPendingTouchDrag() {
+  if (pendingTouchDrag) {
+    clearTimeout(pendingTouchDrag.timer);
+    pendingTouchDrag = null;
+  }
+}
+
 document.addEventListener("pointermove", (e) => {
+  if (pendingTouchDrag && e.pointerId === pendingTouchDrag.pointerId) {
+    if (Math.hypot(e.clientX - pendingTouchDrag.startX, e.clientY - pendingTouchDrag.startY) > 8) {
+      cancelPendingTouchDrag();
+    }
+    return;
+  }
   if (!dragState || e.pointerId !== dragState.pointerId) return;
   const dx = e.clientX - dragState.startX;
   const dy = e.clientY - dragState.startY;
@@ -1234,9 +1316,11 @@ function endDrag(commit) {
 }
 
 document.addEventListener("pointerup", (e) => {
+  if (pendingTouchDrag && e.pointerId === pendingTouchDrag.pointerId) cancelPendingTouchDrag();
   if (dragState && e.pointerId === dragState.pointerId) endDrag(true);
 });
 document.addEventListener("pointercancel", (e) => {
+  if (pendingTouchDrag && e.pointerId === pendingTouchDrag.pointerId) cancelPendingTouchDrag();
   if (dragState && e.pointerId === dragState.pointerId) endDrag(false);
 });
 
@@ -1251,9 +1335,13 @@ setInterval(() => {
 // Démarrage
 // ---------------------------------------------------------------------------
 
-$("#btn-new-task").addEventListener("click", () => openTaskModal());
-$("#btn-new-event").addEventListener("click", () => openEventModal());
 $("#btn-theme").addEventListener("click", () => toggleTheme());
+
+// Passage mobile/desktop (rotation, redimensionnement) : la fenêtre
+// agenda change de taille, on re-rend si on est dans l'agenda.
+mobileQuery.addEventListener("change", () => {
+  if (view === "agenda") render();
+});
 
 applyTheme();
 setView("today");

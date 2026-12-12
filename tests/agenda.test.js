@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  agendaWindow,
   allDayEventsOnDay,
   eventSegmentMinutes,
   isAllDayEvent,
@@ -158,4 +159,30 @@ test("moveEventTo : borné en fin de journée, durée conservée le lendemain", 
   assert.equal(moved.startTime, "23:00");
   assert.equal(moved.end, "2026-12-15");
   assert.equal(moved.endTime, "01:00");
+});
+
+test("agendaWindow : mode jour, un seul jour", () => {
+  assert.deepEqual(agendaWindow("2026-12-12", "day", 3), ["2026-12-12"]);
+  assert.deepEqual(agendaWindow("2026-12-12", "day"), ["2026-12-12"]);
+});
+
+test("agendaWindow : semaine complète sur grand écran", () => {
+  // Le 12/12/2026 est un samedi, la semaine va du lundi 7 au dimanche 13.
+  assert.deepEqual(agendaWindow("2026-12-12", "week", 7), [
+    "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10",
+    "2026-12-11", "2026-12-12", "2026-12-13",
+  ]);
+  assert.equal(agendaWindow("2026-12-12", "week").length, 7);
+});
+
+test("agendaWindow : petit écran, jours consécutifs à partir de l'ancre", () => {
+  assert.deepEqual(agendaWindow("2026-12-12", "week", 3), [
+    "2026-12-12", "2026-12-13", "2026-12-14",
+  ]);
+  // Passage de mois et bornes de maxDays.
+  assert.deepEqual(agendaWindow("2026-12-31", "week", 3), [
+    "2026-12-31", "2027-01-01", "2027-01-02",
+  ]);
+  assert.deepEqual(agendaWindow("2026-12-12", "week", 0), ["2026-12-12"]);
+  assert.equal(agendaWindow("2026-12-12", "week", 6).length, 6);
 });

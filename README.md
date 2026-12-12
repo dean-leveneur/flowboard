@@ -13,6 +13,7 @@ Site : https://dean-leveneur.github.io/flowboard/
 - **Examens** : comptes à rebours et checklists de révision.
 - **Habitudes** : suivi simple avec série de jours (course, muay-thaï...).
 - **Raccourcis clavier** : `N` nouvelle tâche, `E` nouvel événement, `/` recherche, `1` à `7` pour changer de vue, `D` mode sombre, `Échap` pour fermer.
+- **Mobile** : navigation basse avec les 7 vues, ajout dans le contexte de chaque vue (champ d'ajout rapide pour les tâches, tap sur un créneau de l'agenda pour un événement, bouton propre à chaque vue, sans bouton d'ajout persistant sur toutes les pages), agenda en fenêtre de 3 jours lisible sans défilement horizontal, appui long puis glisser pour déplacer un événement au tactile, modales en feuille basse.
 - **Mode sombre** en option, interface responsive.
 - **Export et import JSON** des données, pour changer d'appareil ou faire une sauvegarde.
 
@@ -35,7 +36,7 @@ Ce que la relecture et les tests ont attrapé ou fait changer :
 - La première version démarrait avec des données d'exemple. Je les ai fait retirer : l'appli démarre vide, et les anciennes données fictives sont purgées automatiquement à la migration, sans toucher aux données réelles.
 - L'agenda initial ne me convenait pas. Il a été refondu à ma demande en grille horaire façon Google Calendar, avec la disposition des chevauchements en logique pure testée.
 
-48 tests unitaires couvrent la logique, la persistance et la disposition de l'agenda. Ils tournent en intégration continue à chaque poussée.
+51 tests unitaires couvrent la logique, la persistance et la disposition de l'agenda. Ils tournent en intégration continue à chaque poussée.
 
 ## Données : 100 % locales
 

@@ -83,6 +83,19 @@ export function weekDays(dayStr) {
   return out;
 }
 
+// Jours affichés dans la grille horaire selon le mode et la place disponible.
+// En mode semaine sur petit écran (maxDays < 7), on montre maxDays jours
+// consécutifs à partir de l'ancre, pour garder des colonnes lisibles et
+// tactiles sans défilement horizontal. Sur grand écran, la semaine complète.
+export function agendaWindow(anchor, mode, maxDays = 7) {
+  if (mode === "day") return [anchor];
+  if (mode !== "week" || maxDays >= 7) return weekDays(anchor);
+  const n = Math.max(1, Math.min(6, Math.floor(maxDays) || 1));
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(addDaysStr(anchor, i));
+  return out;
+}
+
 // Grille du mois : tableau de semaines, chaque semaine 7 jours "AAAA-MM-JJ".
 // Les semaines commencent le lundi et incluent les jours des mois voisins.
 export function monthGrid(year, month) {
