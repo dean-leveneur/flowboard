@@ -33,7 +33,6 @@ Ce que la relecture et les tests ont attrapé ou fait changer :
 
 - Un bug trouvé en test : changer la date de début d'un événement sans toucher sa date de fin pouvait rendre la fin antérieure au début et masquer l'événement. La fin est maintenant alignée à l'enregistrement, et le cas est couvert par un test.
 - La première version démarrait avec des données d'exemple. Je les ai fait retirer : l'appli démarre vide, et les anciennes données fictives sont purgées automatiquement à la migration, sans toucher aux données réelles.
-- La synchronisation Google Agenda et Google Tasks a existé dans une version intermédiaire. Je l'ai fait retirer : trop de friction pour un outil personnel, Flowboard est maintenant 100 % local.
 - L'agenda initial ne me convenait pas. Il a été refondu à ma demande en grille horaire façon Google Calendar, avec la disposition des chevauchements en logique pure testée.
 
 48 tests unitaires couvrent la logique, la persistance et la disposition de l'agenda. Ils tournent en intégration continue à chaque poussée.
@@ -42,7 +41,7 @@ Ce que la relecture et les tests ont attrapé ou fait changer :
 
 Aucune donnée d'exemple : au premier lancement, Flowboard démarre vide. Toutes les données sont stockées dans le navigateur (localStorage, clé versionnée `flowboard.v3`) et retrouvées à chaque visite. Il n'y a ni compte, ni synchronisation, ni envoi vers un serveur : l'appli fonctionne hors-ligne et les données restent dans le navigateur.
 
-La persistance est durcie : validation au chargement, migration automatique depuis les anciens formats (les champs de l'ancienne synchro Google sont retirés au passage, les données sont conservées), sauvegarde de la valeur précédente avant chaque écriture, et si les données stockées sont illisibles, elles sont mises de côté (téléchargeables depuis les réglages) au lieu d'être perdues en silence. Le bouton « Tout effacer (réinitialiser) » des réglages supprime toutes les données locales.
+La persistance est durcie : validation au chargement, migration automatique depuis les anciens formats (les données sont conservées), sauvegarde de la valeur précédente avant chaque écriture, et si les données stockées sont illisibles, elles sont mises de côté (téléchargeables depuis les réglages) au lieu d'être perdues en silence. Le bouton « Tout effacer (réinitialiser) » des réglages supprime toutes les données locales.
 
 Pour déplacer les données vers un autre appareil ou navigateur : exportez le JSON depuis les réglages, puis importez le fichier sur l'autre appareil. Pensez aussi à exporter de temps en temps, comme sauvegarde, car effacer les données du navigateur efface aussi Flowboard.
 
