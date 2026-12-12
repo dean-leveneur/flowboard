@@ -1,5 +1,5 @@
 {
-  "description": "Tableau de bord de productivité personnel : tâches, agenda, suivi de stage, révisions et habitudes. Application web statique, données en local, synchro Google optionnelle.",
+  "description": "Tableau de bord de productivité personnel : tâches, agenda, suivi de stage, révisions et habitudes. Application web statique, 100 % locale.",
   "engines": {
     "node": ">=18"
   },
@@ -10,5 +10,5 @@
     "test": "node --test tests/*.test.js"
   },
   "type": "module",
-  "version": "2.0.0"
+  "version": "3.0.0"
 }

@@ -2,8 +2,10 @@
 // Le stockage est injectable : en production c'est localStorage, dans les
 // tests on passe un objet mémoire { getItem, setItem, removeItem }.
 //
-// Durcissement v2 :
-// - Clé versionnée (flowboard.v2), migration automatique depuis flowboard.v1.
+// Durcissement :
+// - Clé versionnée (flowboard.v3), migration automatique depuis
+//   flowboard.v2 puis flowboard.v1. La v3 est 100 % locale : les
+//   anciens champs de synchro Google sont retirés à la migration.
 // - Validation des données au chargement.
 // - Avant chaque écriture, la valeur précédente valide est copiée dans une
 //   sauvegarde (flowboard.backup).
@@ -15,8 +17,9 @@
 
 import { deserializeState, emptyState, serializeState, stripDemoData } from "./logic.js";
 
-export const STORAGE_KEY = "flowboard.v2";
-export const LEGACY_STORAGE_KEY = "flowboard.v1";
+export const STORAGE_KEY = "flowboard.v3";
+export const LEGACY_STORAGE_KEY = "flowboard.v2";
+export const OLDER_STORAGE_KEY = "flowboard.v1";
 export const BACKUP_KEY = "flowboard.backup";
 export const CORRUPT_KEY = "flowboard.corrupt";
 
@@ -38,11 +41,12 @@ export function loadStateWithReport(storage = defaultStorage()) {
     return { state: emptyState(), migrated: false, corrupted: true, errors: res.errors };
   }
 
-  const legacy = storage.getItem(LEGACY_STORAGE_KEY);
-  if (legacy) {
+  for (const legacyKey of [LEGACY_STORAGE_KEY, OLDER_STORAGE_KEY]) {
+    const legacy = storage.getItem(legacyKey);
+    if (!legacy) continue;
     const res = deserializeState(legacy);
     if (res.ok) {
-      // Migration v1 vers v2 : purge des anciennes données fictives si
+      // Migration vers la v3 : purge des anciennes données fictives si
       // présentes, écriture sous la nouvelle clé, ancienne clé conservée
       // telle quelle comme filet de sécurité.
       const { state, purged } = stripDemoData(res.state);
@@ -91,6 +95,7 @@ export function clearState(storage = defaultStorage()) {
   if (!storage) return;
   storage.removeItem(STORAGE_KEY);
   storage.removeItem(LEGACY_STORAGE_KEY);
+  storage.removeItem(OLDER_STORAGE_KEY);
   storage.removeItem(BACKUP_KEY);
   storage.removeItem(CORRUPT_KEY);
 }

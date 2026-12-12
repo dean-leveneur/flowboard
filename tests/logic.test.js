@@ -277,7 +277,7 @@ test("habitCountInRange compte les jours cochés sur une période", () => {
 test("emptyState renvoie un état vide et valide", () => {
   const state = emptyState();
   assert.deepEqual(validateState(state), []);
-  assert.equal(state.version, 2);
+  assert.equal(state.version, 3);
   assert.equal(state.settings.darkMode, false);
 });
 

@@ -93,6 +93,7 @@ body {
   font-size: 12px; font-weight: 600;
   display: inline-flex; align-items: center; justify-content: center;
 }
+.badge[hidden] { display: none; }
 .sidebar-foot { margin-top: auto; padding: 12px 8px 0; color: var(--muted); font-size: 12.5px; }
 .sidebar-foot p { margin: 2px 0; }
 
@@ -105,6 +106,7 @@ body {
 #view-title { margin: 0; font-size: 26px; font-weight: 700; }
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #view { max-width: 920px; }
+#view.wide { max-width: 1180px; }
 
 h2 { font-size: 18px; margin: 28px 0 10px; }
 h2:first-child { margin-top: 0; }
@@ -214,12 +216,6 @@ textarea { resize: vertical; min-height: 64px; }
   background: var(--accent-soft); color: var(--accent);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.week-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
-.week-col { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; min-height: 140px; background: var(--surface); }
-.week-col.today { border-color: var(--accent); background: var(--accent-soft); }
-.week-col h4 { margin: 0 0 6px; font-size: 13px; }
-.week-ev { font-size: 12.5px; padding: 4px 6px; margin-bottom: 4px; border-radius: 4px; background: var(--bg-soft); }
-.week-ev .t { color: var(--muted); }
 .ev-item { padding: 10px 0; border-bottom: 1px solid var(--border); }
 .ev-item:last-child { border-bottom: 0; }
 .ev-time { font-weight: 600; color: var(--accent); }
@@ -264,6 +260,7 @@ textarea { resize: vertical; min-height: 64px; }
 }
 .modal h2 { margin-top: 0; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+.modal-actions-spacer { flex: 1; }
 
 /* Toasts */
 #toast-root { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; }
@@ -286,7 +283,6 @@ details summary { cursor: pointer; font-weight: 600; }
 
 @media (max-width: 900px) {
   .pipeline { grid-template-columns: repeat(2, 1fr); }
-  .week-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
   #app { flex-direction: column; }
@@ -297,16 +293,91 @@ details summary { cursor: pointer; font-weight: 600; }
   #main { padding: 16px 16px 48px; }
   .cal-day { min-height: 64px; }
   .pipeline { grid-template-columns: 1fr; }
-  .week-grid { grid-template-columns: 1fr; }
   .form-row { flex-direction: column; gap: 0; }
 }
 
-/* Accueil et synchro (v2) */
+/* Accueil (v3, 100 % local) */
 .welcome { padding: 22px; }
 .welcome h2 { margin-top: 0; }
-.sync-status { margin-top: 14px; font-size: 14px; }
-.sync-status p { margin: 4px 0; }
 .error-text { color: var(--danger); }
-.steps { padding-left: 20px; margin: 10px 0; }
-.steps li { margin: 6px 0; }
-code { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 13px; word-break: break-all; }
+
+/* Agenda : grille horaire façon Notion Calendar / Google Calendar */
+.tg-wrap {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  overflow-x: auto; background: var(--surface);
+}
+.tg-head, .tg-allday, .tg-body { display: grid; min-width: 700px; }
+.tg-day-view .tg-head, .tg-day-view .tg-allday, .tg-day-view .tg-body { min-width: 320px; }
+.tg-head { border-bottom: 1px solid var(--border); background: var(--bg-soft); }
+.tg-corner { border-right: 1px solid var(--border); }
+.tg-day-head {
+  font: inherit; background: transparent; border: 0; cursor: pointer;
+  padding: 8px 4px 6px; text-align: center; color: var(--text);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+}
+.tg-day-head:last-child { border-right: 0; }
+.tg-day-head:hover { background: var(--border); }
+.tg-dow { font-size: 11.5px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+.tg-dnum {
+  font-size: 17px; font-weight: 600; width: 30px; height: 30px; line-height: 30px;
+  border-radius: 50%;
+}
+.tg-day-head.today .tg-dnum { background: var(--accent); color: #fff; }
+.tg-day-head.today .tg-dow { color: var(--accent); }
+.tg-allday { border-bottom: 1px solid var(--border-strong); background: var(--surface); }
+.tg-allday-label {
+  font-size: 11px; color: var(--muted); text-align: right;
+  padding: 5px 6px 0 0; border-right: 1px solid var(--border);
+}
+.tg-allday-cell {
+  min-height: 26px; padding: 3px; cursor: pointer;
+  border-right: 1px solid var(--border);
+}
+.tg-allday-cell:last-child { border-right: 0; }
+.tg-allday-cell.today { background: var(--accent-soft); }
+.tg-allday-ev {
+  font-size: 12px; font-weight: 600; padding: 2px 6px; margin-bottom: 3px;
+  border-radius: 4px; background: var(--accent); color: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.tg-scroll { max-height: min(68vh, 760px); overflow-y: auto; overflow-x: hidden; }
+.tg-body { position: relative; }
+.tg-gutter { position: relative; border-right: 1px solid var(--border); }
+.tg-hour-label {
+  position: absolute; right: 6px; transform: translateY(-7px);
+  font-size: 11px; color: var(--muted); white-space: nowrap;
+}
+.tg-col {
+  position: relative; cursor: pointer;
+  border-right: 1px solid var(--border);
+  background:
+    repeating-linear-gradient(to bottom, transparent 0, transparent 47px, var(--border) 47px, var(--border) 48px),
+    repeating-linear-gradient(to bottom, transparent 0, transparent 23px, var(--bg-soft) 23px, var(--bg-soft) 24px);
+}
+.tg-col:last-child { border-right: 0; }
+.tg-col.today { background-color: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.tg-ev {
+  position: absolute; z-index: 2; overflow: hidden; cursor: pointer;
+  background: var(--accent-soft); color: var(--text);
+  border: 1px solid var(--accent); border-left: 3px solid var(--accent);
+  border-radius: 5px; padding: 2px 6px; font-size: 12.5px; line-height: 1.3;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.tg-ev:hover { filter: brightness(0.97); }
+.tg-ev.dragging {
+  z-index: 10; opacity: 0.92; cursor: grabbing;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.tg-ev-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-ev-time { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-now {
+  position: absolute; left: 0; right: 0; height: 0; z-index: 3;
+  border-top: 2px solid var(--danger); pointer-events: none;
+}
+.tg-now-dot {
+  position: absolute; left: -5px; top: -6px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--danger);
+}
+.cal-ev { cursor: pointer; }
+.cal-more { background: var(--bg-soft); color: var(--muted); font-weight: 600; }

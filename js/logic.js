@@ -115,7 +115,7 @@ export function minutesToTime(min) {
 // ---------------------------------------------------------------------------
 // Tâche : { id, title, notes, list, project, priority, due, done, doneAt,
 //   recurring: { freq: "daily"|"weekly"|"monthly", interval: 1 } | null,
-//   subtasks: [{ id, title, done }], createdAt, googleId }
+//   subtasks: [{ id, title, done }], createdAt }
 
 export const PRIORITIES = ["haute", "moyenne", "basse"];
 
@@ -219,7 +219,7 @@ export function upcomingDeadlines(tasks, today, days = 7) {
 // Agenda
 // ---------------------------------------------------------------------------
 // Événement : { id, title, start, end, allDay, location, notes,
-//   startTime, endTime, googleId, calendarId }
+//   startTime, endTime }
 // start et end sont des jours "AAAA-MM-JJ". startTime/endTime des "HH:MM".
 
 export function eventDayKey(ev) {
@@ -245,6 +245,134 @@ export function sortEvents(events) {
     const tb = timeToMinutes(b.startTime) ?? 0;
     return ta - tb;
   });
+}
+
+// Un événement sans heure de début est affiché dans la ligne
+// « journée entière », comme les événements allDay.
+export function isAllDayEvent(ev) {
+  return !!ev.allDay || timeToMinutes(ev.startTime) === null;
+}
+
+export function allDayEventsOnDay(events, dayStr) {
+  return eventsOnDay(events, dayStr).filter(isAllDayEvent);
+}
+
+// Segment horaire d'un événement pour un jour donné, en minutes depuis
+// minuit, borné à [0, 1440]. Les événements sur plusieurs jours sont
+// découpés jour par jour. Renvoie null pour les journées entières et
+// pour les jours hors de l'événement.
+export function eventSegmentMinutes(ev, dayStr) {
+  if (isAllDayEvent(ev)) return null;
+  const endDay = ev.end || ev.start;
+  if (dayStr < ev.start || dayStr > endDay) return null;
+  let startMin = dayStr === ev.start ? timeToMinutes(ev.startTime) : 0;
+  let endMin = dayStr === endDay ? timeToMinutes(ev.endTime) : 1440;
+  if (startMin === null) startMin = 0;
+  if (endMin === null || endMin <= startMin) {
+    // Pas d'heure de fin exploitable : une heure par défaut, bornée au jour.
+    endMin = Math.min(1440, startMin + 60);
+    if (dayStr === endDay && ev.endTime && timeToMinutes(ev.endTime) !== null &&
+        timeToMinutes(ev.endTime) > 0 && dayStr > ev.start) {
+      endMin = timeToMinutes(ev.endTime);
+    }
+  }
+  startMin = Math.max(0, Math.min(1439, startMin));
+  endMin = Math.max(startMin + 1, Math.min(1440, endMin));
+  return { startMin, endMin };
+}
+
+// Disposition des événements horaires d'un jour dans la grille :
+// position et hauteur en minutes, colonne et nombre de colonnes pour
+// les chevauchements (côte à côte), left/width en pourcentages.
+// minDisplayMin : hauteur minimale d'affichage d'un bloc.
+export function layoutDayEvents(events, dayStr, minDisplayMin = 30) {
+  const items = [];
+  for (const ev of events) {
+    const seg = eventSegmentMinutes(ev, dayStr);
+    if (!seg) continue;
+    items.push({
+      event: ev,
+      startMin: seg.startMin,
+      endMin: seg.endMin,
+      displayEndMin: Math.min(1440, Math.max(seg.endMin, seg.startMin + minDisplayMin)),
+      col: 0,
+      cols: 1,
+    });
+  }
+  items.sort((a, b) =>
+    a.startMin - b.startMin ||
+    b.displayEndMin - a.displayEndMin ||
+    (a.event.title || "").localeCompare(b.event.title || "", "fr"));
+
+  // Regrouper en grappes d'événements qui se chevauchent (transitivement),
+  // puis attribuer à chacun la première colonne libre de sa grappe.
+  let cluster = [];
+  let clusterEnd = -1;
+  const flush = () => {
+    if (cluster.length === 0) return;
+    const colEnds = [];
+    for (const item of cluster) {
+      let col = colEnds.findIndex((end) => end <= item.startMin);
+      if (col === -1) {
+        col = colEnds.length;
+        colEnds.push(item.displayEndMin);
+      } else {
+        colEnds[col] = item.displayEndMin;
+      }
+      item.col = col;
+    }
+    for (const item of cluster) item.cols = colEnds.length;
+    cluster = [];
+    clusterEnd = -1;
+  };
+  for (const item of items) {
+    if (cluster.length > 0 && item.startMin >= clusterEnd) flush();
+    cluster.push(item);
+    clusterEnd = Math.max(clusterEnd, item.displayEndMin);
+  }
+  flush();
+
+  for (const item of items) {
+    item.topMin = item.startMin;
+    item.heightMin = item.displayEndMin - item.startMin;
+    item.leftPct = (item.col / item.cols) * 100;
+    item.widthPct = 100 / item.cols;
+  }
+  return items;
+}
+
+// Minutes correspondant à un clic dans une colonne de la grille :
+// offsetY en pixels depuis le haut, hourHeight hauteur d'une heure,
+// arrondi au pas snapMin, borné pour garder un créneau d'une heure.
+export function slotMinutesFromOffset(offsetY, hourHeight, snapMin = 30) {
+  if (!hourHeight || hourHeight <= 0) return 0;
+  const raw = (offsetY / hourHeight) * 60;
+  const snapped = Math.round(raw / snapMin) * snapMin;
+  return Math.max(0, Math.min(23 * 60 + 30, snapped));
+}
+
+// Déplace un événement vers un jour et une heure de début (glisser-déposer),
+// en conservant sa durée et son nombre de jours. Renvoie les champs à jour.
+export function moveEventTo(ev, dayStr, startMin) {
+  const seg = eventSegmentMinutes(ev, ev.start);
+  const daySpan = diffDays(ev.start, ev.end || ev.start);
+  let durationMin = 60;
+  if (seg && daySpan === 0) durationMin = Math.max(15, seg.endMin - seg.startMin);
+  else if (seg) {
+    const endSeg = eventSegmentMinutes(ev, ev.end || ev.start);
+    durationMin = Math.max(15, (daySpan * 1440) + (endSeg ? endSeg.endMin : 0) - seg.startMin);
+  }
+  const start = Math.max(0, Math.min(1439, Math.round(startMin)));
+  const totalEnd = start + durationMin;
+  const extraDays = Math.floor(totalEnd / 1440);
+  const endMinOfDay = totalEnd % 1440;
+  return {
+    start: dayStr,
+    end: addDaysStr(dayStr, extraDays),
+    startTime: minutesToTime(start),
+    endTime: endMinOfDay === 0 ? "23:59" : minutesToTime(endMinOfDay),
+    allDay: false,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -311,7 +439,7 @@ export function habitCountInRange(habit, fromDay, toDay) {
 // Données : validation et (dé)sérialisation
 // ---------------------------------------------------------------------------
 
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
 export function emptyState() {
   return {
@@ -323,14 +451,6 @@ export function emptyState() {
     habits: [],
     settings: {
       darkMode: false,
-      googleClientId: "",
-      googleCalendarId: "",
-      googleTaskListId: "",
-    },
-    sync: {
-      lastSyncAt: null,
-      lastSyncError: "",
-      tombstones: [],
     },
   };
 }
@@ -355,12 +475,6 @@ export function validateState(data) {
   }
   if (data.settings !== undefined && (typeof data.settings !== "object" || data.settings === null)) {
     errors.push("Le champ « settings » doit être un objet.");
-  }
-  if (data.sync !== undefined && (typeof data.sync !== "object" || data.sync === null)) {
-    errors.push("Le champ « sync » doit être un objet.");
-  }
-  if (data.sync && data.sync.tombstones !== undefined && !Array.isArray(data.sync.tombstones)) {
-    errors.push("Le champ « sync.tombstones » doit être une liste.");
   }
   if (data.version !== undefined && typeof data.version !== "number") {
     errors.push("Le champ « version » doit être un nombre.");
@@ -400,36 +514,42 @@ export function validateState(data) {
 }
 
 // Fusionne des données (import ou ancienne version) avec l'état vide :
-// champs manquants complétés, migration v1 vers v2 incluse.
-// Les tâches et événements reçoivent les champs de synchro manquants
-// (googleId, updatedAt...) sans écraser les valeurs existantes.
+// champs manquants complétés, migration vers la v3 incluse.
+// La v3 est 100 % locale : les anciens champs de synchro Google
+// (settings.google*, sync, googleId, calendarId, updatedAt...) sont
+// retirés au passage, les données elles-mêmes sont conservées.
+const SYNC_FIELDS = [
+  "googleId", "googleListId", "calendarId", "googleReadOnly", "updatedAt",
+];
+
+function stripSyncFields(item) {
+  const out = { ...item };
+  for (const f of SYNC_FIELDS) delete out[f];
+  return out;
+}
+
 export function normalizeState(data) {
-  const base = emptyState();
   const src = data && typeof data === "object" ? data : {};
-  const out = { ...base, ...src, version: STATE_VERSION };
+  const out = { version: STATE_VERSION };
   for (const key of ["tasks", "events", "applications", "exams", "habits"]) {
     out[key] = Array.isArray(src[key]) ? src[key] : [];
   }
-  out.settings = { ...base.settings, ...(src.settings || {}) };
-  out.sync = { ...base.sync, ...(src.sync || {}) };
-  if (!Array.isArray(out.sync.tombstones)) out.sync.tombstones = [];
-  out.tasks = out.tasks.map((t) => ({
+  out.settings = { darkMode: !!(src.settings && src.settings.darkMode) };
+  out.tasks = out.tasks.map((t) => stripSyncFields({
     notes: "", list: "Perso", project: "", priority: null, due: null,
     done: false, doneAt: null, recurring: null, subtasks: [],
-    googleId: null, googleListId: null, updatedAt: null,
     ...t,
   }));
-  out.events = out.events.map((ev) => ({
+  out.events = out.events.map((ev) => stripSyncFields({
     end: ev.start, startTime: "", endTime: "", allDay: false,
     location: "", notes: "",
-    googleId: null, calendarId: null, googleReadOnly: false, updatedAt: null,
     ...ev,
   }));
   return out;
 }
 
 // Migration explicite depuis une ancienne version du format.
-// v1 -> v2 : réglages Google, métadonnées de synchro et tombstones ajoutés.
+// v1 et v2 -> v3 : passage au 100 % local, champs de synchro retirés.
 export function migrateState(data) {
   return normalizeState(data);
 }

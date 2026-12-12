@@ -1,46 +1,23 @@
 // Flowboard - interface (js/app.js)
-// Application web statique, sans étape de build. Les données vivent dans
-// localStorage ; la synchro Google est optionnelle (voir js/google.js).
+// Application web statique, sans étape de build, 100 % locale :
+// les données vivent dans localStorage, rien ne sort du navigateur.
 
 import * as L from "./logic.js";
 import {
   loadStateWithReport, saveState, clearState, exportStateJSON,
   importStateJSON, getCorruptBackup,
 } from "./store.js";
-import { mergeEvents, mergeTasks, syncWindow } from "./sync.js";
-import { GOOGLE_ORIGINS } from "./config.js";
-import {
-  googleSetClientId,
-  googleConfigured,
-  googleSignedIn,
-  googleSignIn,
-  googleSignOut,
-  googleListCalendars,
-  googleListEvents,
-  googleInsertEvent,
-  googlePatchEvent,
-  googleDeleteEvent,
-  googleListTaskLists,
-  googleListTasks,
-  googleInsertTask,
-  googlePatchTask,
-  googleDeleteTask,
-} from "./google.js";
-
 // ---------------------------------------------------------------------------
 // État
 // ---------------------------------------------------------------------------
 
 const loadReport = loadStateWithReport();
 let state = loadReport.state;
-let syncing = false;
 let view = "today";
 let agendaMode = "week";
 let agendaAnchor = L.todayStr();
-let agendaMonth = (() => {
-  const d = new Date();
-  return { year: d.getFullYear(), month: d.getMonth() + 1 };
-})();
+let agendaScrollReset = true;
+let suppressClickUntil = 0;
 let taskFilter = { query: "", status: "toutes", priority: "", project: "", list: "" };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -59,18 +36,6 @@ function save() {
   if (!ok) toast("Sauvegarde locale impossible : pensez à exporter vos données en JSON.", true);
   updateBadges();
   return ok;
-}
-
-function touch(item) {
-  item.updatedAt = new Date().toISOString();
-}
-
-// Suppression d'un élément synchronisé : on laisse un tombstone pour
-// supprimer aussi la copie Google à la prochaine synchro.
-function addTombstone(kind, googleId, containerId) {
-  if (!googleId) return;
-  if (state.sync.tombstones.some((t) => t.googleId === googleId)) return;
-  state.sync.tombstones.push({ kind, googleId, containerId, deletedAt: new Date().toISOString() });
 }
 
 function toast(msg, isError = false) {
@@ -117,8 +82,11 @@ function setView(next) {
   render();
 }
 
+const HOUR_H = 48; // hauteur d'une heure dans la grille agenda, en pixels
+
 function render() {
   const root = $("#view");
+  const prevScroll = $(".tg-scroll")?.scrollTop ?? null;
   if (view === "today") root.innerHTML = renderToday();
   else if (view === "tasks") root.innerHTML = renderTasks();
   else if (view === "agenda") root.innerHTML = renderAgenda();
@@ -126,6 +94,19 @@ function render() {
   else if (view === "exams") root.innerHTML = renderExams();
   else if (view === "habits") root.innerHTML = renderHabits();
   else if (view === "settings") root.innerHTML = renderSettings();
+  root.classList.toggle("wide", view === "agenda");
+  const scroller = $(".tg-scroll");
+  if (scroller) {
+    if (!agendaScrollReset && prevScroll !== null) {
+      scroller.scrollTop = prevScroll;
+    } else {
+      const nowLine = $(".tg-now");
+      scroller.scrollTop = nowLine
+        ? Math.max(0, parseFloat(nowLine.style.top) - 140)
+        : 7 * HOUR_H;
+    }
+    agendaScrollReset = false;
+  }
   updateBadges();
 }
 
@@ -187,7 +168,7 @@ function taskRow(t, today, opts = {}) {
 }
 
 function eventLine(ev) {
-  const when = ev.allDay
+  const when = L.isAllDayEvent(ev)
     ? "Journée"
     : `${esc(ev.startTime || "")}${ev.endTime ? " - " + esc(ev.endTime) : ""}`;
   const loc = ev.location ? ` · ${esc(ev.location)}` : "";
@@ -195,12 +176,10 @@ function eventLine(ev) {
   <div class="ev-item">
     <div><span class="ev-time">${when}</span> <strong>${esc(ev.title)}</strong></div>
     ${loc || ev.notes ? `<div class="meta">${loc}${ev.notes ? " · " + esc(ev.notes) : ""}</div>` : ""}
-    ${ev.googleReadOnly
-      ? `<div class="meta">Agenda Google en lecture seule</div>`
-      : `<div class="meta">
+    <div class="meta">
       <button class="btn btn-ghost btn-sm" data-action="edit-event" data-id="${ev.id}">Modifier</button>
       <button class="btn btn-ghost btn-sm" data-action="del-event" data-id="${ev.id}" title="Supprimer">×</button>
-    </div>`}
+    </div>
   </div>`;
 }
 
@@ -233,9 +212,9 @@ function renderToday() {
       <div style="display: flex; gap: 8px; flex-wrap: wrap;">
         <button class="btn btn-primary" data-action="new-task">Ajouter une tâche</button>
         <button class="btn" data-action="new-event">Ajouter un événement</button>
-        <button class="btn" data-action="goto-settings">Connecter Google</button>
+        <button class="btn" data-action="goto-settings">Importer mes données</button>
       </div>
-      <p class="muted small">La connexion Google (Agenda et Tasks) se configure dans les réglages. Sans elle, Flowboard fonctionne entièrement en local.</p>
+      <p class="muted small">Flowboard est 100 % local : rien ne sort de ce navigateur. Pour changer d'appareil, exportez vos données en JSON depuis les réglages et importez-les sur l'autre appareil.</p>
     </div>`;
   }
 
@@ -329,8 +308,82 @@ function renderTasks() {
 }
 
 // ---------------------------------------------------------------------------
-// Vue Agenda
+// Vue Agenda : grille horaire façon Notion Calendar / Google Calendar
 // ---------------------------------------------------------------------------
+
+function shiftMonth(dayStr, delta) {
+  const d = L.parseDay(dayStr);
+  d.setDate(1);
+  d.setMonth(d.getMonth() + delta);
+  return L.dayToStr(d);
+}
+
+function renderTimeGrid(days) {
+  const today = L.todayStr();
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const cols = days.length;
+
+  const head = days.map((d) => `
+    <button type="button" class="tg-day-head ${d === today ? "today" : ""}"
+      data-action="agenda-day" data-day="${d}" title="Voir ce jour">
+      <span class="tg-dow">${esc(L.formatDayShort(d))}</span>
+      <span class="tg-dnum">${Number(d.slice(8))}</span>
+    </button>`).join("");
+
+  const allDayRow = days.map((d) => {
+    const evs = L.allDayEventsOnDay(state.events, d);
+    return `
+    <div class="tg-allday-cell ${d === today ? "today" : ""}" data-day="${d}">
+      ${evs.map((ev) => `
+        <div class="tg-allday-ev" data-action="edit-event" data-id="${ev.id}"
+          title="${esc(ev.title)}${ev.location ? " · " + esc(ev.location) : ""}">${esc(ev.title)}</div>`).join("")}
+    </div>`;
+  }).join("");
+
+  const gutter = Array.from({ length: 24 }, (_, h) => `
+    <div class="tg-hour-label" style="top: ${h * HOUR_H}px">${L.pad2(h)}:00</div>`).join("");
+
+  const columns = days.map((d) => {
+    const blocks = L.layoutDayEvents(state.events, d).map((b) => {
+      const ev = b.event;
+      const top = (b.topMin / 60) * HOUR_H;
+      const height = Math.max(20, (b.heightMin / 60) * HOUR_H - 2);
+      const timeLabel = `${L.minutesToTime(b.startMin)} - ${b.endMin >= 1440 ? "24:00" : L.minutesToTime(b.endMin)}`;
+      const draggable = ev.start === (ev.end || ev.start);
+      return `
+      <div class="tg-ev" data-action="edit-event" data-id="${ev.id}" data-day="${d}"
+        data-start-min="${b.startMin}" data-duration-min="${b.endMin - b.startMin}"
+        data-draggable="${draggable ? "1" : "0"}"
+        style="top: ${top}px; height: ${height}px; left: calc(${b.leftPct}% + 2px); width: calc(${b.widthPct}% - 4px)"
+        title="${esc(ev.title)} · ${timeLabel}${ev.location ? " · " + esc(ev.location) : ""}">
+        <div class="tg-ev-title">${esc(ev.title)}</div>
+        ${height >= 34 ? `<div class="tg-ev-time">${timeLabel}${ev.location ? " · " + esc(ev.location) : ""}</div>` : ""}
+      </div>`;
+    }).join("");
+    const nowLine = d === today
+      ? `<div class="tg-now" style="top: ${(nowMin / 60) * HOUR_H}px"><span class="tg-now-dot"></span></div>`
+      : "";
+    return `
+    <div class="tg-col ${d === today ? "today" : ""}" data-day="${d}">${blocks}${nowLine}</div>`;
+  }).join("");
+
+  return `
+  <div class="tg-wrap ${cols === 1 ? "tg-day-view" : ""}">
+    <div class="tg-head" style="grid-template-columns: 52px repeat(${cols}, 1fr)">
+      <div class="tg-corner"></div>${head}
+    </div>
+    <div class="tg-allday" style="grid-template-columns: 52px repeat(${cols}, 1fr)">
+      <div class="tg-allday-label">Journée</div>${allDayRow}
+    </div>
+    <div class="tg-scroll">
+      <div class="tg-body" style="grid-template-columns: 52px repeat(${cols}, 1fr); height: ${24 * HOUR_H}px">
+        <div class="tg-gutter">${gutter}</div>${columns}
+      </div>
+    </div>
+  </div>
+  <p class="muted small">Cliquez sur un créneau vide pour créer un événement à cette heure, sur un événement pour l'éditer, et glissez un événement pour le déplacer. Cliquez dans la ligne « Journée » pour un événement journée entière.</p>`;
+}
 
 function renderAgenda() {
   const today = L.todayStr();
@@ -338,65 +391,50 @@ function renderAgenda() {
     `<button class="chip ${agendaMode === m ? "active" : ""}" data-action="agenda-mode" data-mode="${m}">${label}</button>`;
 
   let body = "";
-  if (agendaMode === "week") {
+  let headLabel = "";
+  if (agendaMode === "day") {
+    headLabel = L.formatDayFull(agendaAnchor);
+    body = renderTimeGrid([agendaAnchor]);
+  } else if (agendaMode === "week") {
     const days = L.weekDays(agendaAnchor);
-    body = `
-    <div class="week-grid">
-      ${days.map((d) => {
-        const evs = L.eventsOnDay(state.events, d);
-        return `
-        <div class="week-col ${d === today ? "today" : ""}">
-          <h4>${esc(L.formatDayShort(d))} ${d.slice(8)}${d === today ? " · aujourd'hui" : ""}</h4>
-          ${evs.length === 0
-            ? `<div class="muted small">Rien</div>`
-            : evs.map((ev) => `
-              <div class="week-ev">
-                ${ev.allDay ? "" : `<span class="t">${esc(ev.startTime || "")}</span> `}
-                ${esc(ev.title)}${ev.location ? ` <span class="t">(${esc(ev.location)})</span>` : ""}
-              </div>`).join("")}
-          <button class="btn btn-ghost btn-sm" data-action="new-event" data-day="${d}">+ Ajouter</button>
-        </div>`;
-      }).join("")}
-    </div>
-    <h3>Événements de la semaine</h3>
-    ${days.map((d) => {
-      const evs = L.eventsOnDay(state.events, d);
-      if (evs.length === 0) return "";
-      return `<h4>${esc(L.formatDayFull(d))}</h4>` + evs.map(eventLine).join("");
-    }).join("") || `<p class="empty">Aucun événement cette semaine.</p>`}`;
+    headLabel = `Semaine du ${L.formatDayNum(days[0])} au ${L.formatDayNum(days[6])}`;
+    body = renderTimeGrid(days);
   } else {
-    const weeks = L.monthGrid(agendaMonth.year, agendaMonth.month);
+    const anchor = L.parseDay(agendaAnchor);
+    const year = anchor.getFullYear();
+    const month = anchor.getMonth() + 1;
+    const weeks = L.monthGrid(year, month);
+    const monthPrefix = `${year}-${String(month).padStart(2, "0")}`;
+    headLabel = L.formatMonth(year, month);
     body = `
     <div class="cal-grid">
       ${["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"].map((d) => `<div class="cal-dow">${d}</div>`).join("")}
       ${weeks.flat().map((d) => {
         const evs = L.eventsOnDay(state.events, d);
-        const inMonth = d.slice(0, 7) === `${agendaMonth.year}-${String(agendaMonth.month).padStart(2, "0")}`;
+        const inMonth = d.slice(0, 7) === monthPrefix;
         return `
-        <div class="cal-day ${d === today ? "today" : ""} ${inMonth ? "" : "other"}" data-action="cal-day" data-day="${d}">
+        <div class="cal-day ${d === today ? "today" : ""} ${inMonth ? "" : "other"}" data-action="cal-day" data-day="${d}" title="Cliquer pour créer un événement">
           <div class="cal-num">${Number(d.slice(8))}</div>
-          ${evs.slice(0, 3).map((ev) => `<div class="cal-ev">${esc(ev.title)}</div>`).join("")}
-          ${evs.length > 3 ? `<div class="cal-ev">+${evs.length - 3} autre(s)</div>` : ""}
+          ${evs.slice(0, 3).map((ev) => `
+            <div class="cal-ev" data-action="edit-event" data-id="${ev.id}" title="${esc(ev.title)}">${L.isAllDayEvent(ev) ? "" : esc(ev.startTime) + " "}${esc(ev.title)}</div>`).join("")}
+          ${evs.length > 3 ? `<div class="cal-ev cal-more" data-action="cal-day-detail" data-day="${d}">+${evs.length - 3} autre(s)</div>` : ""}
         </div>`;
       }).join("")}
     </div>
-    <p class="muted small">Cliquez sur un jour pour voir ses événements ou en ajouter un.</p>
+    <p class="muted small">Cliquez sur un jour pour créer un événement, sur un événement pour l'éditer.</p>
     <div id="month-day-detail"></div>`;
   }
-
-  const headLabel = agendaMode === "week"
-    ? `Semaine du ${esc(L.formatDayNum(L.startOfWeekStr(agendaAnchor)))}`
-    : esc(L.formatMonth(agendaMonth.year, agendaMonth.month));
 
   return `
   <div class="cal-head">
     <button class="btn" data-action="agenda-prev" title="Période précédente">‹</button>
     <button class="btn" data-action="agenda-today">Aujourd'hui</button>
     <button class="btn" data-action="agenda-next" title="Période suivante">›</button>
-    <h2>${headLabel}</h2>
+    <h2>${esc(headLabel)}</h2>
+    ${modeBtn("day", "Jour")}
     ${modeBtn("week", "Semaine")}
     ${modeBtn("month", "Mois")}
-    <button class="btn" data-action="google-sync">Synchroniser Google</button>
+    <button class="btn btn-primary" data-action="new-event" data-day="${agendaAnchor}">+ Événement</button>
   </div>
   ${body}
   `;
@@ -533,21 +571,13 @@ function renderHabits() {
 // Vue Réglages
 // ---------------------------------------------------------------------------
 
-function formatSyncDate(iso) {
-  if (!iso) return "jamais";
-  const d = new Date(iso);
-  return d.toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" });
-}
-
 function renderSettings() {
-  const configured = googleConfigured();
-  const signedIn = googleSignedIn();
   const corrupt = getCorruptBackup();
-  const origin = window.location.origin;
   return `
   <h2>Données</h2>
   <div class="card">
-    <p>Toutes les données sont stockées dans votre navigateur (localStorage) et retrouvées à chaque visite. Rien n'est envoyé ailleurs, sauf la synchro Google si vous l'activez.</p>
+    <p>Flowboard est 100 % local : toutes les données sont stockées dans ce navigateur (localStorage) et retrouvées à chaque visite. Rien n'est envoyé sur un serveur, il n'y a ni compte ni synchronisation.</p>
+    <p class="muted small">Pour déplacer vos données vers un autre appareil ou navigateur, exportez-les en JSON ici, puis importez le fichier sur l'autre appareil. Pensez aussi à exporter de temps en temps, comme sauvegarde.</p>
     ${corrupt ? `<p class="error-text">Des données locales illisibles ont été mises de côté pour ne rien perdre. Vous pouvez les télécharger pour les inspecter.</p>
     <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
       <button class="btn" data-action="download-corrupt">Télécharger la copie des données illisibles</button>
@@ -560,40 +590,7 @@ function renderSettings() {
     <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
       <button class="btn btn-danger" data-action="clear-all">Tout effacer (réinitialiser)</button>
     </div>
-    <p class="muted small">La réinitialisation efface toutes les données locales, y compris l'identifiant client Google. Les données déjà synchronisées restent dans votre compte Google.</p>
-  </div>
-
-  <h2>Synchronisation Google</h2>
-  <div class="card">
-    <p>Synchro bidirectionnelle avec Google Agenda et Google Tasks : créer, modifier ou supprimer ici ou dans Google, la synchro aligne les deux. Sans identifiant client, Flowboard fonctionne entièrement en local.</p>
-    <label>Identifiant client OAuth Google
-      <input type="text" id="google-client-id" value="${esc(state.settings.googleClientId || "")}" placeholder="123456789012-abc...apps.googleusercontent.com" autocomplete="off" spellcheck="false">
-    </label>
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;">
-      <button class="btn" data-action="save-client-id">Enregistrer l'identifiant</button>
-      <button class="btn btn-accent" data-action="google-connect">${signedIn ? "Reconnecter Google" : "Connecter Google"}</button>
-      <button class="btn" data-action="google-sync" ${syncing ? "disabled" : ""}>${syncing ? "Synchronisation en cours..." : "Synchroniser maintenant"}</button>
-      ${signedIn ? `<button class="btn" data-action="google-signout">Se déconnecter</button>` : ""}
-    </div>
-    <div id="sync-status" class="sync-status">
-      <p>État : ${!configured
-        ? "non configurée (aucun identifiant client). Mode local uniquement."
-        : signedIn ? "connectée à Google." : "identifiant enregistré, connexion Google à faire."}</p>
-      <p>Dernière synchronisation : ${esc(formatSyncDate(state.sync.lastSyncAt))}</p>
-      ${state.sync.lastSyncError ? `<p class="error-text">Dernière erreur : ${esc(state.sync.lastSyncError)}</p>` : ""}
-    </div>
-    <details>
-      <summary>Comment créer l'identifiant client (Google Cloud Console)</summary>
-      <ol class="steps">
-        <li>Ouvrez <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> et créez un projet (par exemple « Flowboard »).</li>
-        <li>Dans « API et services » puis « Bibliothèque », activez <strong>Google Calendar API</strong> et <strong>Google Tasks API</strong>.</li>
-        <li>Dans « API et services » puis « Écran de consentement OAuth », choisissez le type « Externe », renseignez le nom de l'application et votre e-mail, puis ajoutez votre compte Google comme utilisateur test.</li>
-        <li>Dans « API et services » puis « Identifiants », créez un identifiant OAuth 2.0 de type <strong>Application Web</strong>.</li>
-        <li>Dans « Origines JavaScript autorisées », ajoutez <code>${esc(origin)}</code>${GOOGLE_ORIGINS.includes(origin) ? "" : " (et, pour le site publié, <code>https://dean-leveneur.github.io</code>)"}.</li>
-        <li>Copiez l'identifiant client, collez-le dans le champ ci-dessus, enregistrez, puis cliquez sur « Connecter Google ».</li>
-      </ol>
-      <p class="muted small">L'identifiant client n'est pas un secret : il est stocké uniquement dans votre navigateur. Flowboard demandera l'accès en lecture à vos agendas, en écriture aux événements et aux tâches. Les agendas partagés en lecture seule sont affichés mais non modifiables. Priorités, projets, récurrences et sous-tâches restent locaux.</p>
-    </details>
+    <p class="muted small">La réinitialisation efface toutes les données locales de ce navigateur. Cette action est définitive : exportez avant si vous voulez les garder.</p>
   </div>
 
   <h2>Apparence</h2>
@@ -616,7 +613,7 @@ function renderSettings() {
 
   <h2>À propos</h2>
   <div class="card">
-    <p><strong>Flowboard</strong> v2.0.0, tableau de bord de productivité personnel.</p>
+    <p><strong>Flowboard</strong> v3.0.0, tableau de bord de productivité personnel, 100 % local.</p>
     <p class="muted small">Application web statique (HTML, CSS, JavaScript). Code source : <a href="https://github.com/dean-leveneur/flowboard" target="_blank" rel="noopener">github.com/dean-leveneur/flowboard</a>.</p>
   </div>
   `;
@@ -626,7 +623,7 @@ function renderSettings() {
 // Modales (formulaires)
 // ---------------------------------------------------------------------------
 
-function openModal(title, bodyHtml, submitLabel, onSubmit) {
+function openModal(title, bodyHtml, submitLabel, onSubmit, opts = {}) {
   const root = $("#modal-root");
   root.innerHTML = `
   <div class="modal-backdrop" data-action="backdrop">
@@ -635,6 +632,8 @@ function openModal(title, bodyHtml, submitLabel, onSubmit) {
       <form id="modal-form">
         ${bodyHtml}
         <div class="modal-actions">
+          ${opts.extraHtml || ""}
+          <span class="modal-actions-spacer"></span>
           <button type="button" class="btn" data-action="close-modal">Annuler</button>
           <button type="submit" class="btn btn-primary">${esc(submitLabel)}</button>
         </div>
@@ -692,16 +691,11 @@ function openTaskModal(existing = null) {
   openModal(existing ? "Modifier la tâche" : "Nouvelle tâche", fieldTask(existing || {}), "Enregistrer", (d) => {
     const recurring = d.recurring ? { freq: d.recurring, interval: 1 } : null;
     if (existing) {
-      const syncedChanged =
-        existing.title !== d.title.trim() ||
-        (existing.notes || "") !== d.notes.trim() ||
-        (existing.due || null) !== (d.due || null);
       Object.assign(existing, {
         title: d.title.trim(), notes: d.notes.trim(), list: d.list.trim() || "Perso",
         project: d.project.trim(), priority: d.priority || null,
         due: d.due || null, recurring,
       });
-      if (syncedChanged) touch(existing);
     } else {
       const task = {
         id: L.uid(), title: d.title.trim(), notes: d.notes.trim(),
@@ -709,9 +703,7 @@ function openTaskModal(existing = null) {
         priority: d.priority || null, due: d.due || null,
         done: false, doneAt: null, recurring,
         subtasks: [], createdAt: L.todayStr(),
-        googleId: null, googleListId: null, updatedAt: null,
       };
-      touch(task);
       state.tasks.unshift(task);
     }
     save();
@@ -737,8 +729,12 @@ function fieldEvent(ev = {}, defaultDay = L.todayStr()) {
   <label>Notes<textarea name="notes" placeholder="Détails...">${esc(ev.notes || "")}</textarea></label>`;
 }
 
-function openEventModal(existing = null, defaultDay = L.todayStr()) {
-  openModal(existing ? "Modifier l'événement" : "Nouvel événement", fieldEvent(existing || {}, defaultDay), "Enregistrer", (d, form) => {
+function openEventModal(existing = null, defaultDay = L.todayStr(), defaults = {}) {
+  const initial = existing || { ...defaults };
+  const extraHtml = existing
+    ? `<button type="button" class="btn btn-danger" data-action="del-event" data-id="${existing.id}">Supprimer</button>`
+    : "";
+  openModal(existing ? "Modifier l'événement" : "Nouvel événement", fieldEvent(initial, defaultDay), "Enregistrer", (d, form) => {
     const allDay = form.querySelector('[name="allDay"]').checked;
     // La fin ne peut pas précéder le début (si l'utilisateur change le
     // début sans toucher à la fin, on aligne la fin sur le début).
@@ -750,20 +746,15 @@ function openEventModal(existing = null, defaultDay = L.todayStr()) {
       allDay, location: d.location.trim(), notes: d.notes.trim(),
     };
     if (existing) {
-      const syncedChanged = ["title", "start", "end", "startTime", "endTime", "allDay", "location", "notes"]
-        .some((f) => (existing[f] ?? null) !== (ev[f] ?? null));
       Object.assign(existing, ev);
-      if (syncedChanged) touch(existing);
     } else {
-      const created = { id: L.uid(), ...ev, googleId: null, calendarId: null, googleReadOnly: false, updatedAt: null };
-      touch(created);
-      state.events.push(created);
+      state.events.push({ id: L.uid(), ...ev });
     }
     save();
     closeModal();
     render();
     toast("Événement enregistré.");
-  });
+  }, { extraHtml });
 }
 
 function fieldApplication(a = {}) {
@@ -844,8 +835,27 @@ function confirmDelete(label) {
 }
 
 document.addEventListener("click", (e) => {
+  if (Date.now() < suppressClickUntil) return;
   const nav = e.target.closest(".nav-item");
   if (nav) { setView(nav.dataset.view); return; }
+
+  // Clic sur un créneau vide de la grille : créer à cette heure.
+  const slotCol = e.target.closest(".tg-col");
+  if (slotCol && !e.target.closest(".tg-ev")) {
+    const rect = slotCol.getBoundingClientRect();
+    const minutes = L.slotMinutesFromOffset(e.clientY - rect.top, HOUR_H, 30);
+    openEventModal(null, slotCol.dataset.day, {
+      startTime: L.minutesToTime(minutes),
+      endTime: L.minutesToTime(Math.min(1439, minutes + 60)),
+    });
+    return;
+  }
+  // Clic dans la ligne journée entière : créer un événement journée entière.
+  const allDayCell = e.target.closest(".tg-allday-cell");
+  if (allDayCell && !e.target.closest("[data-action]")) {
+    openEventModal(null, allDayCell.dataset.day, { allDay: true });
+    return;
+  }
 
   const el = e.target.closest("[data-action]");
   if (!el) return;
@@ -858,14 +868,12 @@ document.addEventListener("click", (e) => {
       const t = findTask(id);
       if (!t) break;
       Object.assign(t, L.completeTask(t, today));
-      touch(t);
       save(); render();
       break;
     }
     case "del-task": {
       const t = findTask(id);
       if (t && confirmDelete(t.title)) {
-        addTombstone("task", t.googleId, t.googleListId);
         state.tasks = state.tasks.filter((x) => x.id !== id);
         save(); render(); toast("Tâche supprimée.");
       }
@@ -910,13 +918,16 @@ document.addEventListener("click", (e) => {
     case "del-event": {
       const ev = findEvent(id);
       if (ev && confirmDelete(ev.title)) {
-        addTombstone("event", ev.googleId, ev.calendarId);
         state.events = state.events.filter((x) => x.id !== id);
-        save(); render(); toast("Événement supprimé.");
+        save(); closeModal(); render(); toast("Événement supprimé.");
       }
       break;
     }
     case "cal-day": {
+      openEventModal(null, el.dataset.day, { startTime: "09:00", endTime: "10:00" });
+      break;
+    }
+    case "cal-day-detail": {
       const day = el.dataset.day;
       const evs = L.eventsOnDay(state.events, day);
       const detail = $("#month-day-detail");
@@ -929,29 +940,32 @@ document.addEventListener("click", (e) => {
     }
     case "agenda-mode":
       agendaMode = el.dataset.mode;
+      agendaScrollReset = true;
+      render();
+      break;
+    case "agenda-day":
+      agendaAnchor = el.dataset.day;
+      agendaMode = "day";
+      agendaScrollReset = true;
       render();
       break;
     case "agenda-prev":
-      if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, -7);
-      else agendaMonth = agendaMonth.month === 1
-        ? { year: agendaMonth.year - 1, month: 12 }
-        : { year: agendaMonth.year, month: agendaMonth.month - 1 };
+      if (agendaMode === "day") agendaAnchor = L.addDaysStr(agendaAnchor, -1);
+      else if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, -7);
+      else agendaAnchor = shiftMonth(agendaAnchor, -1);
       render();
       break;
     case "agenda-next":
-      if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, 7);
-      else agendaMonth = agendaMonth.month === 12
-        ? { year: agendaMonth.year + 1, month: 1 }
-        : { year: agendaMonth.year, month: agendaMonth.month + 1 };
+      if (agendaMode === "day") agendaAnchor = L.addDaysStr(agendaAnchor, 1);
+      else if (agendaMode === "week") agendaAnchor = L.addDaysStr(agendaAnchor, 7);
+      else agendaAnchor = shiftMonth(agendaAnchor, 1);
       render();
       break;
-    case "agenda-today": {
+    case "agenda-today":
       agendaAnchor = L.todayStr();
-      const d = new Date();
-      agendaMonth = { year: d.getFullYear(), month: d.getMonth() + 1 };
+      agendaScrollReset = true;
       render();
       break;
-    }
     case "new-application": openApplicationModal(); break;
     case "edit-application": {
       const a = state.applications.find((x) => x.id === id);
@@ -1030,11 +1044,9 @@ document.addEventListener("click", (e) => {
     }
     case "import-json": $("#import-file")?.click(); break;
     case "clear-all":
-      if (window.confirm("Tout effacer et réinitialiser Flowboard ? Les données locales et l'identifiant client Google seront supprimés. Cette action est définitive.")) {
-        googleSignOut();
+      if (window.confirm("Tout effacer et réinitialiser Flowboard ? Toutes les données locales de ce navigateur seront supprimées. Cette action est définitive.")) {
         clearState();
         state = L.emptyState();
-        googleSetClientId("");
         save(); applyTheme(); render(); toast("Flowboard a été réinitialisé.");
       }
       break;
@@ -1051,26 +1063,10 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "goto-settings": setView("settings"); break;
-    case "save-client-id": {
-      const input = $("#google-client-id");
-      const value = input ? input.value.trim() : "";
-      state.settings.googleClientId = value;
-      googleSetClientId(value);
-      save(); render();
-      toast(value ? "Identifiant client enregistré." : "Identifiant client effacé. Mode local uniquement.");
-      break;
-    }
     case "close-modal": closeModal(); break;
     case "backdrop":
       if (e.target === el) closeModal();
       break;
-    case "google-connect": doGoogleConnect(); break;
-    case "google-signout":
-      googleSignOut();
-      render();
-      toast("Déconnecté de Google.");
-      break;
-    case "google-sync": syncGoogle(); break;
   }
 });
 
@@ -1098,12 +1094,7 @@ document.addEventListener("change", (e) => {
         toast("Import refusé : " + res.errors[0], true);
         return;
       }
-      const keepClientId = state.settings.googleClientId;
       state = res.state;
-      if (!state.settings.googleClientId && keepClientId) {
-        state.settings.googleClientId = keepClientId;
-      }
-      googleSetClientId(state.settings.googleClientId);
       save();
       applyTheme();
       render();
@@ -1126,155 +1117,6 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") closeModal();
 });
-
-// ---------------------------------------------------------------------------
-// Synchro Google bidirectionnelle (Agenda et Tasks)
-// ---------------------------------------------------------------------------
-
-function setSyncError(message) {
-  state.sync.lastSyncError = message || "";
-  save();
-}
-
-async function doGoogleConnect() {
-  // Le champ peut contenir un identifiant pas encore enregistré.
-  const input = $("#google-client-id");
-  if (input && input.value.trim() !== (state.settings.googleClientId || "")) {
-    state.settings.googleClientId = input.value.trim();
-    googleSetClientId(state.settings.googleClientId);
-    save();
-  }
-  try {
-    await googleSignIn();
-    toast("Connecté à Google.");
-    render();
-  } catch (err) {
-    setSyncError(err.message);
-    toast(err.message, true);
-    render();
-  }
-}
-
-async function syncGoogle() {
-  if (syncing) return;
-  if (!googleConfigured()) {
-    const msg = "Synchro impossible : aucun identifiant client Google. Renseignez-le dans les réglages, ou continuez en mode local.";
-    setSyncError(msg);
-    toast(msg, true);
-    setView("settings");
-    return;
-  }
-  syncing = true;
-  render();
-  try {
-    if (!googleSignedIn()) await googleSignIn();
-
-    const today = L.todayStr();
-    const window = syncWindow(today);
-    const lastSyncAt = state.sync.lastSyncAt;
-    const tombstones = state.sync.tombstones;
-    const taskTombstoneIds = new Set(tombstones.filter((t) => t.kind === "task").map((t) => t.googleId));
-    const eventTombstoneIds = new Set(tombstones.filter((t) => t.kind === "event").map((t) => t.googleId));
-
-    // 1. Lecture complète côté Google. Si une lecture échoue, on arrête
-    //    avant toute modification : aucune donnée locale n'est touchée.
-    const calendars = await googleListCalendars();
-    const taskLists = await googleListTaskLists();
-    const remoteEvents = [];
-    for (const cal of calendars) {
-      remoteEvents.push(...await googleListEvents(cal, window.from, window.to));
-    }
-    const remoteTasks = [];
-    for (const list of taskLists) {
-      remoteTasks.push(...await googleListTasks(list));
-    }
-
-    const primaryCalendar = calendars.find((c) => c.primary && !c.readOnly)
-      || calendars.find((c) => !c.readOnly) || null;
-    const defaultTaskList = taskLists[0] || null;
-
-    // 2. Fusion (logique pure, voir js/sync.js).
-    const mergedTasks = mergeTasks(state.tasks, remoteTasks, {
-      lastSyncAt, tombstoneIds: taskTombstoneIds, today,
-    });
-    const mergedEvents = mergeEvents(state.events, remoteEvents, {
-      lastSyncAt, tombstoneIds: eventTombstoneIds, window,
-    });
-    state.tasks = mergedTasks.tasks;
-    state.events = mergedEvents.events;
-    save();
-
-    const counts = { created: 0, updated: 0, deleted: 0 };
-
-    // 3. Suppressions distantes (tombstones). Un échec conserve le tombstone.
-    const remainingTombstones = [];
-    for (const tomb of tombstones) {
-      try {
-        if (tomb.kind === "task") await googleDeleteTask(tomb.containerId || defaultTaskList?.id, tomb.googleId);
-        else await googleDeleteEvent(tomb.containerId || primaryCalendar?.id, tomb.googleId);
-        counts.deleted++;
-      } catch (err) {
-        remainingTombstones.push(tomb);
-        throw err;
-      }
-    }
-    state.sync.tombstones = remainingTombstones;
-    save();
-
-    // 4. Créations et mises à jour côté Google. Chaque succès est
-    //    enregistré immédiatement (googleId renseigné), donc un échec
-    //    en cours de route ne crée pas de doublon à la synchro suivante.
-    if (mergedTasks.pushCreates.length > 0 && !defaultTaskList) {
-      throw new Error("Aucune liste de tâches Google disponible pour créer les tâches locales.");
-    }
-    for (const task of mergedTasks.pushCreates) {
-      const created = await googleInsertTask(defaultTaskList.id, task);
-      task.googleId = created.googleId;
-      task.googleListId = defaultTaskList.id;
-      task.updatedAt = created.updatedAt || task.updatedAt;
-      counts.created++;
-      save();
-    }
-    for (const upd of mergedTasks.pushUpdates) {
-      const updated = await googlePatchTask(upd.googleListId, upd.googleId, upd.task);
-      upd.task.updatedAt = updated.updatedAt || upd.task.updatedAt;
-      counts.updated++;
-      save();
-    }
-    if (mergedEvents.pushCreates.length > 0 && !primaryCalendar) {
-      throw new Error("Aucun agenda Google modifiable disponible pour créer les événements locaux.");
-    }
-    for (const ev of mergedEvents.pushCreates) {
-      const created = await googleInsertEvent(primaryCalendar.id, ev);
-      ev.googleId = created.googleId;
-      ev.calendarId = primaryCalendar.id;
-      ev.googleReadOnly = false;
-      ev.updatedAt = created.updatedAt || ev.updatedAt;
-      counts.created++;
-      save();
-    }
-    for (const upd of mergedEvents.pushUpdates) {
-      const updated = await googlePatchEvent(upd.calendarId, upd.googleId, upd.event);
-      upd.event.updatedAt = updated.updatedAt || upd.event.updatedAt;
-      counts.updated++;
-      save();
-    }
-
-    state.sync.lastSyncAt = new Date().toISOString();
-    state.sync.lastSyncError = "";
-    save();
-    const imported = mergedTasks.stats.imported + mergedEvents.stats.imported;
-    const pulled = mergedTasks.stats.updatedLocal + mergedEvents.stats.updatedLocal;
-    const removed = mergedTasks.stats.deletedLocal + mergedEvents.stats.deletedLocal;
-    toast(`Synchro terminée : ${imported} importé(s), ${counts.created} créé(s) dans Google, ${counts.updated + pulled} mis à jour, ${counts.deleted + removed} supprimé(s).`);
-  } catch (err) {
-    setSyncError(err.message);
-    toast("Synchro échouée, données locales conservées : " + err.message, true);
-  } finally {
-    syncing = false;
-    render();
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Thème et raccourcis
@@ -1315,6 +1157,97 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------------------
+// Glisser-déposer des événements dans la grille agenda
+// ---------------------------------------------------------------------------
+
+let dragState = null;
+
+document.addEventListener("pointerdown", (e) => {
+  if (e.button !== undefined && e.button !== 0) return;
+  const block = e.target.closest(".tg-ev");
+  if (!block || block.dataset.draggable !== "1") return;
+  const ev = findEvent(block.dataset.id);
+  if (!ev) return;
+  dragState = {
+    block,
+    ev,
+    startX: e.clientX,
+    startY: e.clientY,
+    origDay: block.dataset.day,
+    origStartMin: Number(block.dataset.startMin),
+    durationMin: Number(block.dataset.durationMin),
+    targetDay: block.dataset.day,
+    targetStartMin: Number(block.dataset.startMin),
+    dragging: false,
+    pointerId: e.pointerId,
+  };
+});
+
+document.addEventListener("pointermove", (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
+  const dx = e.clientX - dragState.startX;
+  const dy = e.clientY - dragState.startY;
+  if (!dragState.dragging) {
+    if (Math.hypot(dx, dy) < 5) return;
+    dragState.dragging = true;
+    dragState.block.classList.add("dragging");
+    try { dragState.block.setPointerCapture(e.pointerId); } catch { /* ignoré */ }
+  }
+  e.preventDefault();
+  dragState.block.style.transform = `translate(${dx}px, ${dy}px)`;
+
+  // Jour cible : la colonne sous le pointeur, bornée aux colonnes visibles.
+  const cols = $$(".tg-col");
+  if (cols.length > 0) {
+    let target = cols[cols.length - 1];
+    for (const col of cols) {
+      const r = col.getBoundingClientRect();
+      if (e.clientX < r.right) { target = col; break; }
+    }
+    dragState.targetDay = target.dataset.day;
+  }
+  // Heure cible : déplacement vertical, arrondi au quart d'heure.
+  const raw = dragState.origStartMin + (dy / HOUR_H) * 60;
+  const snapped = Math.round(raw / 15) * 15;
+  dragState.targetStartMin = Math.max(0, Math.min(1440 - dragState.durationMin, snapped));
+  const timeEl = dragState.block.querySelector(".tg-ev-time");
+  if (timeEl) {
+    const endMin = dragState.targetStartMin + dragState.durationMin;
+    timeEl.textContent = `${L.minutesToTime(dragState.targetStartMin)} - ${endMin >= 1440 ? "24:00" : L.minutesToTime(endMin)}`;
+  }
+});
+
+function endDrag(commit) {
+  if (!dragState) return;
+  const { block, ev, dragging, targetDay, targetStartMin, origDay, origStartMin } = dragState;
+  dragState = null;
+  block.classList.remove("dragging");
+  block.style.transform = "";
+  if (!dragging) return;
+  suppressClickUntil = Date.now() + 350;
+  if (commit && (targetDay !== origDay || targetStartMin !== origStartMin)) {
+    Object.assign(ev, L.moveEventTo(ev, targetDay, targetStartMin));
+    save();
+    toast("Événement déplacé.");
+  }
+  render();
+}
+
+document.addEventListener("pointerup", (e) => {
+  if (dragState && e.pointerId === dragState.pointerId) endDrag(true);
+});
+document.addEventListener("pointercancel", (e) => {
+  if (dragState && e.pointerId === dragState.pointerId) endDrag(false);
+});
+
+// Indicateur de l'heure actuelle : rafraîchi chaque minute dans l'agenda.
+setInterval(() => {
+  if (view === "agenda" && agendaMode !== "month" && !dragState && !$("#modal-root").innerHTML) {
+    render();
+  }
+}, 60000);
+
+// ---------------------------------------------------------------------------
 // Démarrage
 // ---------------------------------------------------------------------------
 
@@ -1322,13 +1255,12 @@ $("#btn-new-task").addEventListener("click", () => openTaskModal());
 $("#btn-new-event").addEventListener("click", () => openEventModal());
 $("#btn-theme").addEventListener("click", () => toggleTheme());
 
-googleSetClientId(state.settings.googleClientId || "");
 applyTheme();
 setView("today");
 if (loadReport.corrupted) {
   toast("Données locales illisibles mises de côté sans perte : voir les réglages pour les télécharger.", true);
 } else if (loadReport.migrated) {
   toast(loadReport.demoPurged > 0
-    ? "Données migrées vers le format v2, anciennes données d'exemple retirées."
-    : "Données migrées vers le format v2.");
+    ? "Données migrées vers le format v3, anciennes données d'exemple retirées."
+    : "Données migrées vers le format v3, 100 % local.");
 }
