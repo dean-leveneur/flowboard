@@ -16,6 +16,28 @@ Site : https://dean-leveneur.github.io/flowboard/
 - **Mode sombre** en option, interface responsive.
 - **Export et import JSON** des données, pour changer d'appareil ou faire une sauvegarde.
 
+## Comment ce projet a été construit
+
+Flowboard est mon tableau de bord de productivité personnel : to-do list, agenda, suivi de mes candidatures de stage, examens, habitudes, raccourcis clavier et mode sombre. Je voulais un outil à moi, simple, qui regroupe ce que je consulte tous les jours sans compte ni serveur.
+
+Le projet a été construit avec l'aide d'une IA, sous ma direction. Je définis le besoin et les choix, l'IA produit une première version, puis je relis, je teste et je corrige. Ce qui est en ligne, je sais l'expliquer.
+
+Choix d'architecture :
+
+- Appli web sans serveur, sans framework et sans étape de build : HTML, CSS et JavaScript vanilla, déployée sur GitHub Pages. Démo : https://dean-leveneur.github.io/flowboard/
+- Trois fichiers JavaScript : `js/logic.js` pour la logique pure (dates, filtres, récurrence, disposition de l'agenda), testable par Node sans navigateur ; `js/store.js` pour la persistance ; `js/app.js` pour l'interface.
+- État unique (tâches, événements, candidatures, examens, habitudes, réglages) sérialisé en JSON dans le localStorage, sous une clé versionnée. Migration automatique quand le format change, copie de sauvegarde avant chaque écriture, données corrompues mises de côté au lieu d'être perdues. Export et import JSON pour déplacer les données entre appareils.
+- Agenda en grille horaire, vues semaine, jour et mois : les événements sont des blocs positionnés selon leurs heures, ceux qui se chevauchent sont répartis en colonnes côte à côte, clic sur un créneau pour créer, glisser-déposer pour déplacer.
+
+Ce que la relecture et les tests ont attrapé ou fait changer :
+
+- Un bug trouvé en test : changer la date de début d'un événement sans toucher sa date de fin pouvait rendre la fin antérieure au début et masquer l'événement. La fin est maintenant alignée à l'enregistrement, et le cas est couvert par un test.
+- La première version démarrait avec des données d'exemple. Je les ai fait retirer : l'appli démarre vide, et les anciennes données fictives sont purgées automatiquement à la migration, sans toucher aux données réelles.
+- La synchronisation Google Agenda et Google Tasks a existé dans une version intermédiaire. Je l'ai fait retirer : trop de friction pour un outil personnel, Flowboard est maintenant 100 % local.
+- L'agenda initial ne me convenait pas. Il a été refondu à ma demande en grille horaire façon Google Calendar, avec la disposition des chevauchements en logique pure testée.
+
+48 tests unitaires couvrent la logique, la persistance et la disposition de l'agenda. Ils tournent en intégration continue à chaque poussée.
+
 ## Données : 100 % locales
 
 Aucune donnée d'exemple : au premier lancement, Flowboard démarre vide. Toutes les données sont stockées dans le navigateur (localStorage, clé versionnée `flowboard.v3`) et retrouvées à chaque visite. Il n'y a ni compte, ni synchronisation, ni envoi vers un serveur : l'appli fonctionne hors-ligne et les données restent dans le navigateur.
