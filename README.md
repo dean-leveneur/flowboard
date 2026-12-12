@@ -13,7 +13,7 @@ Site : https://dean-leveneur.github.io/flowboard/
 - **Examens** : comptes à rebours et checklists de révision.
 - **Habitudes** : suivi simple avec série de jours (course, muay-thaï...).
 - **Raccourcis clavier** : `N` nouvelle tâche, `E` nouvel événement, `/` recherche, `1` à `7` pour changer de vue, `D` mode sombre, `Échap` pour fermer.
-- **Mobile** : navigation basse avec les 7 vues, ajout dans le contexte de chaque vue (champ d'ajout rapide pour les tâches, tap sur un créneau de l'agenda pour un événement, bouton propre à chaque vue, sans bouton d'ajout persistant sur toutes les pages), agenda en fenêtre de 3 jours lisible sans défilement horizontal, appui long puis glisser pour déplacer un événement au tactile, modales en feuille basse.
+- **Mobile** : navigation basse fixe à 5 entrées (Aujourd'hui, Tâches, Agenda, Stage, Plus), les vues Examens, Habitudes et Réglages dans la feuille « Plus ». La barre est ancrée au bas de l'écran dans un shell 100dvh à défilement interne : elle ne bouge ni au défilement ni à l'ouverture du clavier (masquée pendant la saisie). Ajout dans le contexte de chaque vue (champ d'ajout rapide pour les tâches, tap sur un créneau de l'agenda pour un événement, bouton propre à chaque vue, sans bouton d'ajout persistant sur toutes les pages), agenda en fenêtre de 3 jours lisible sans défilement horizontal, appui long puis glisser pour déplacer un événement au tactile, modales en feuille basse.
 - **Mode sombre** en option, interface responsive.
 - **Export et import JSON** des données, pour changer d'appareil ou faire une sauvegarde.
 

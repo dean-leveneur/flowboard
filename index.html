@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Flowboard - Tableau de bord de productivité</title>
 <meta name="description" content="Flowboard : tâches, agenda, suivi de stage, révisions et habitudes. Application web statique, 100 % locale : tâches, agenda, stage, examens et habitudes.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2337352f'/%3E%3Ctext x='16' y='23' font-family='Arial,sans-serif' font-size='19' font-weight='bold' fill='white' text-anchor='middle'%3EF%3C/text%3E%3C/svg%3E">
@@ -20,9 +20,10 @@
       <button class="nav-item" data-view="tasks"><span class="nav-ico">✓</span><span class="nav-label">Tâches</span><span class="nav-label-short">Tâches</span></button>
       <button class="nav-item" data-view="agenda"><span class="nav-ico">▦</span><span class="nav-label">Agenda</span><span class="nav-label-short">Agenda</span></button>
       <button class="nav-item" data-view="stage"><span class="nav-ico">➤</span><span class="nav-label">Stage</span><span class="nav-label-short">Stage</span><span class="badge" id="badge-stage" hidden></span></button>
-      <button class="nav-item" data-view="exams"><span class="nav-ico">✎</span><span class="nav-label">Examens</span><span class="nav-label-short">Examens</span></button>
-      <button class="nav-item" data-view="habits"><span class="nav-ico">●</span><span class="nav-label">Habitudes</span><span class="nav-label-short">Habit.</span></button>
-      <button class="nav-item" data-view="settings"><span class="nav-ico">⚙</span><span class="nav-label">Réglages</span><span class="nav-label-short">Réglages</span></button>
+      <button class="nav-item nav-secondary" data-view="exams"><span class="nav-ico">✎</span><span class="nav-label">Examens</span><span class="nav-label-short">Examens</span></button>
+      <button class="nav-item nav-secondary" data-view="habits"><span class="nav-ico">●</span><span class="nav-label">Habitudes</span><span class="nav-label-short">Habit.</span></button>
+      <button class="nav-item nav-secondary" data-view="settings"><span class="nav-ico">⚙</span><span class="nav-label">Réglages</span><span class="nav-label-short">Réglages</span></button>
+      <button class="nav-item nav-more" id="btn-more" aria-haspopup="menu" aria-expanded="false"><span class="nav-ico">•••</span><span class="nav-label">Plus</span><span class="nav-label-short">Plus</span><span class="badge" id="badge-more" hidden></span></button>
     </nav>
     <div class="sidebar-foot">
       <p>100 % local, dans votre navigateur.</p>
@@ -38,6 +39,14 @@
     </header>
     <div id="view"></div>
   </main>
+</div>
+<div id="more-root" hidden>
+  <div class="more-backdrop" data-more-close></div>
+  <div class="more-sheet" role="menu" aria-label="Autres vues">
+    <button class="more-item" data-view="exams"><span class="nav-ico">✎</span>Examens</button>
+    <button class="more-item" data-view="habits"><span class="nav-ico">●</span>Habitudes</button>
+    <button class="more-item" data-view="settings"><span class="nav-ico">⚙</span>Réglages</button>
+  </div>
 </div>
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="polite"></div>

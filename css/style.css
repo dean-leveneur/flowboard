@@ -42,6 +42,8 @@
 
 * { box-sizing: border-box; }
 
+html, body { height: 100%; }
+
 body {
   margin: 0;
   font-family: var(--font);
@@ -49,9 +51,14 @@ body {
   color: var(--text);
   font-size: 15px;
   line-height: 1.5;
+  /* Shell applicatif : la page ne défile pas, seul #main défile.
+     La barre de navigation ne peut donc pas sauter quand la barre
+     d'adresse mobile se rétracte ou que le clavier s'ouvre. */
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
-#app { display: flex; min-height: 100vh; }
+#app { display: flex; height: 100vh; height: 100dvh; }
 
 /* Barre latérale */
 #sidebar {
@@ -62,9 +69,7 @@ body {
   padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  position: sticky;
-  top: 0;
-  height: 100vh;
+  overflow-y: auto;
 }
 
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; }
@@ -88,6 +93,8 @@ body {
 .nav-ico { width: 18px; text-align: center; color: var(--muted); }
 .nav-item.active .nav-ico { color: var(--text); }
 .nav-label-short { display: none; }
+.nav-more { display: none; } /* bouton Plus : mobile uniquement */
+#more-root { display: none; } /* feuille Plus : mobile uniquement */
 .badge {
   margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px;
   border-radius: 10px; background: var(--danger); color: #fff;
@@ -99,7 +106,13 @@ body {
 .sidebar-foot p { margin: 2px 0; }
 
 /* Contenu */
-#main { flex: 1; min-width: 0; padding: 20px 32px 64px; }
+#main {
+  flex: 1; min-width: 0; min-height: 0;
+  padding: 20px 32px 64px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 #topbar {
   display: flex; align-items: center; justify-content: space-between;
   gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
@@ -265,12 +278,12 @@ textarea { resize: vertical; min-height: 64px; }
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
   display: flex; align-items: flex-start; justify-content: center;
-  padding: 8vh 16px 16px; z-index: 50;
+  padding: 8dvh 16px 16px; z-index: 50;
 }
 .modal {
   background: var(--surface); color: var(--text);
   border-radius: 12px; padding: 20px 22px; width: 100%; max-width: 520px;
-  max-height: 84vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  max-height: 84dvh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
 }
 .modal h2 { margin-top: 0; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
@@ -299,17 +312,26 @@ details summary { cursor: pointer; font-weight: 600; }
   .pipeline { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
-  /* Navigation basse fixe, toutes les vues visibles sans défilement */
+  /* Navigation basse : 5 entrées, dans le flux du shell 100dvh.
+     Pas de position fixed : la barre est ancrée au bas de l'écran
+     et ne bouge ni au défilement ni à l'ouverture du clavier. */
   #app { flex-direction: column; }
+  #main { order: 1; }
   #sidebar {
-    position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 40;
+    order: 2; flex-shrink: 0;
     width: 100%; height: auto;
     padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
     border-right: 0; border-top: 1px solid var(--border);
     background: var(--bg-soft);
+    overflow: visible;
   }
+  /* Pendant la saisie, le clavier prend le bas de l'écran :
+     on masque la barre au lieu de la laisser remonter. */
+  body.kb-open #sidebar { display: none; }
   .brand, .sidebar-foot { display: none; }
   #nav { flex-direction: row; gap: 0; }
+  .nav-secondary { display: none; } /* Examens, Habitudes, Réglages : dans Plus */
+  #nav .nav-more { display: flex; }
   .nav-item {
     flex: 1; min-width: 0; min-height: 54px;
     flex-direction: column; align-items: center; justify-content: center;
@@ -327,8 +349,9 @@ details summary { cursor: pointer; font-weight: 600; }
     margin-left: 0; min-width: 18px; height: 18px; font-size: 11px;
   }
 
-  /* Contenu : en-tête compact, place pour la nav basse */
-  #main { padding: 14px 14px calc(92px + env(safe-area-inset-bottom)); }
+  /* Contenu : en-tête compact. La nav est dans le flux,
+     plus besoin de réserver sa hauteur en bas du contenu. */
+  #main { padding: 14px 14px 24px; }
   #topbar { margin-bottom: 14px; flex-wrap: nowrap; }
   #view-title { font-size: 22px; }
   h2 { font-size: 17px; margin: 24px 0 10px; }
@@ -412,7 +435,32 @@ details summary { cursor: pointer; font-weight: 600; }
 
   /* Toasts au-dessus de la nav basse */
   #toast-root { bottom: calc(84px + env(safe-area-inset-bottom)); width: calc(100% - 28px); }
+  body.kb-open #toast-root { bottom: 20px; }
   .toast { text-align: center; }
+
+  /* Feuille « Plus » : vues secondaires, par-dessus la nav */
+  #more-root:not([hidden]) { display: block; }
+  .more-backdrop {
+    position: fixed; inset: 0; z-index: 45;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .more-sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 46;
+    background: var(--surface);
+    border-radius: 16px 16px 0 0;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.25);
+  }
+  .more-item {
+    display: flex; align-items: center; gap: 12px;
+    width: 100%; min-height: 54px; padding: 12px 14px;
+    border: 0; border-radius: 10px; background: transparent;
+    font: inherit; font-size: 16px; color: var(--text);
+    text-align: left; cursor: pointer;
+  }
+  .more-item:active { background: var(--bg-soft); }
+  .more-item.active { background: var(--border); font-weight: 600; }
+  .more-item .nav-ico { width: 22px; font-size: 18px; }
 }
 
 /* Accueil (v3, 100 % local) */
@@ -460,7 +508,7 @@ details summary { cursor: pointer; font-weight: 600; }
   border-radius: 4px; background: var(--accent); color: #fff;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
 }
-.tg-scroll { max-height: min(68vh, 760px); overflow-y: auto; overflow-x: hidden; }
+.tg-scroll { max-height: min(68dvh, 760px); overflow-y: auto; overflow-x: hidden; }
 .tg-body { position: relative; }
 .tg-gutter { position: relative; border-right: 1px solid var(--border); }
 .tg-hour-label {

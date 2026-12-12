@@ -57,6 +57,10 @@ const VIEW_TITLES = {
   settings: "Réglages",
 };
 
+// Vues secondaires : barre latérale sur desktop, feuille « Plus »
+// dans la navigation basse mobile (5 entrées maximum).
+const SECONDARY_VIEWS = ["exams", "habits", "settings"];
+
 // ---------------------------------------------------------------------------
 // Navigation et rendu général
 // ---------------------------------------------------------------------------
@@ -73,11 +77,35 @@ function updateBadges() {
   const badgeStage = $("#badge-stage");
   badgeStage.hidden = due === 0;
   badgeStage.textContent = due;
+  // Badge « Plus » : somme des badges des vues secondaires,
+  // pour qu'un compteur reste visible sur mobile.
+  const moreTotal = $$(".nav-secondary .badge")
+    .filter((b) => !b.hidden)
+    .reduce((sum, b) => sum + (Number(b.textContent) || 0), 0);
+  const badgeMore = $("#badge-more");
+  badgeMore.hidden = moreTotal === 0;
+  badgeMore.textContent = moreTotal;
+}
+
+function closeMore() {
+  const root = $("#more-root");
+  if (root) root.hidden = true;
+  $("#btn-more")?.setAttribute("aria-expanded", "false");
+}
+
+function toggleMore() {
+  const root = $("#more-root");
+  if (!root) return;
+  root.hidden = !root.hidden;
+  $("#btn-more")?.setAttribute("aria-expanded", String(!root.hidden));
 }
 
 function setView(next) {
   view = next;
-  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
+  $$(".nav-item[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
+  $$(".more-item").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
+  $("#btn-more")?.classList.toggle("active", SECONDARY_VIEWS.includes(next));
+  closeMore();
   $("#view-title").textContent = VIEW_TITLES[next];
   render();
 }
@@ -862,7 +890,11 @@ function confirmDelete(label) {
 
 document.addEventListener("click", (e) => {
   if (Date.now() < suppressClickUntil) return;
-  const nav = e.target.closest(".nav-item");
+  if (e.target.closest("#btn-more")) { toggleMore(); return; }
+  if (e.target.closest("[data-more-close]")) { closeMore(); return; }
+  const moreItem = e.target.closest(".more-item");
+  if (moreItem) { setView(moreItem.dataset.view); return; }
+  const nav = e.target.closest(".nav-item[data-view]");
   if (nav) { setView(nav.dataset.view); return; }
 
   // Clic sur un créneau vide de la grille : créer à cette heure.
@@ -1160,7 +1192,7 @@ document.addEventListener("keydown", (e) => {
     const id = e.target.dataset.examInput;
     $(`[data-action="add-exam-item"][data-id="${id}"]`)?.click();
   }
-  if (e.key === "Escape") closeModal();
+  if (e.key === "Escape") { closeModal(); closeMore(); }
 });
 
 // ---------------------------------------------------------------------------
@@ -1183,7 +1215,7 @@ function toggleTheme() {
 document.addEventListener("keydown", (e) => {
   const tag = e.target.tagName;
   const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable;
-  if (e.key === "Escape") { closeModal(); return; }
+  if (e.key === "Escape") { closeModal(); closeMore(); return; }
   if (typing) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const views = ["today", "tasks", "agenda", "stage", "exams", "habits", "settings"];
@@ -1340,7 +1372,21 @@ $("#btn-theme").addEventListener("click", () => toggleTheme());
 // Passage mobile/desktop (rotation, redimensionnement) : la fenêtre
 // agenda change de taille, on re-rend si on est dans l'agenda.
 mobileQuery.addEventListener("change", () => {
+  if (!isMobile()) {
+    closeMore();
+    document.body.classList.remove("kb-open");
+  }
   if (view === "agenda") render();
+});
+
+// Clavier virtuel mobile : la barre de navigation est masquée pendant
+// la saisie plutôt que poussée vers le haut par le clavier.
+const isField = (el) => el?.matches?.("input, textarea, select");
+document.addEventListener("focusin", (e) => {
+  if (isMobile() && isField(e.target)) document.body.classList.add("kb-open");
+});
+document.addEventListener("focusout", (e) => {
+  if (!isField(e.relatedTarget)) document.body.classList.remove("kb-open");
 });
 
 applyTheme();
